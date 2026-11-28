@@ -1,0 +1,7 @@
+# AI Log Analyst v5.8.5 - Python dependencies (Python 3.10 or later)
+# Exact versions, so every install gets the same tested packages. Update the pins on a
+# schedule after you check security advisories, then test with a short run.
+boto3==1.44.3
+pyyaml==6.0.3
+requests==2.34.2
+drain3==0.9.11

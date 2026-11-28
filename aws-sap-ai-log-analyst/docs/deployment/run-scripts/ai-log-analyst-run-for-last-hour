@@ -1,0 +1,58 @@
+#!/bin/bash
+# ai-log-analyst-run-for-last-hour
+# Runs the AI Log Analyst for the last full UTC hour, through the standard wrapper.
+#
+# Usage: ai-log-analyst-run-for-last-hour <workload-config.yaml | s3://bucket/key.yaml> [--s3region REGION]
+#
+# Example: started at 19:10 UTC, it runs
+#   /usr/local/bin/ai-log-analyst-run <config> --starttime 2026-10-07T18:00:00 --endtime 2026-10-07T18:59:59
+#
+# From the app user's crontab, call it WITHOUT sudo:
+#   10 * * * * /usr/local/bin/ai-log-analyst-run-for-last-hour /opt/ai-log-analyst/config/<file>.yaml >/dev/null 2>&1
+# By hand:
+#   sudo -u ai-log-analyst /usr/local/bin/ai-log-analyst-run-for-last-hour /opt/ai-log-analyst/config/<file>.yaml
+# Show the command without running the analyst:
+#   DRY_RUN=1 /usr/local/bin/ai-log-analyst-run-for-last-hour /opt/ai-log-analyst/config/<file>.yaml
+#
+# The run log, stderr log and run-history.log are written by ai-log-analyst-run, as for any other run.
+set -uo pipefail
+
+RUNNER=/usr/local/bin/ai-log-analyst-run
+
+# Introduce a small random delay so if multiple jobs start same time in cron, then each gets a unique run time stamp and log file
+sleep $((1 + RANDOM % 10))
+
+if [ "$#" -lt 1 ]; then
+  echo "Usage: ai-log-analyst-run-for-last-hour <config.yaml|s3://...> [--s3region ...]" >&2
+  exit 2
+fi
+for a in "$@"; do
+  case "$a" in
+    --starttime|--endtime)
+      echo "ERROR: don't pass $a. This script sets the time range to the last full UTC hour." >&2
+      exit 2 ;;
+  esac
+done
+if [ ! -x "$RUNNER" ]; then
+  echo "ERROR: $RUNNER not found or not executable." >&2
+  exit 1
+fi
+
+CONFIG="$1"
+shift
+
+# Read the clock once, so the start and end times always belong to the same hour.
+NOW=$(date -u +%s) || exit 1
+HOUR_START=$(( NOW / 3600 * 3600 ))          # start of the current UTC hour, in epoch seconds
+START=$(date -u -d "@$(( HOUR_START - 3600 ))" +%Y-%m-%dT%H:%M:%S) || exit 1
+END=$(date -u -d "@$(( HOUR_START - 1 ))" +%Y-%m-%dT%H:%M:%S) || exit 1
+
+CMD=("$RUNNER" "$CONFIG" --starttime "$START" --endtime "$END" "$@")
+echo "[i] ai-log-analyst-run-for-last-hour: ${START} to ${END} UTC for ${CONFIG}"
+
+if [ "${DRY_RUN:-0}" = "1" ]; then
+  printf '%q ' "${CMD[@]}"; echo
+  exit 0
+fi
+
+exec "${CMD[@]}"

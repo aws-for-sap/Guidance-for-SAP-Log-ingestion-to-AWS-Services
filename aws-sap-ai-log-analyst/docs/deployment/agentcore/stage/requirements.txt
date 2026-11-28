@@ -1,0 +1,8 @@
+# AI Log Analyst on AgentCore - container Python dependencies
+# Core program deps (same pins as the solution's own requirements.txt):
+boto3==1.44.3
+pyyaml==6.0.3
+requests==2.34.2
+drain3==0.9.11
+# AgentCore Runtime contract (/invocations + /ping on 8080, async task mgmt):
+bedrock-agentcore==1.26.0

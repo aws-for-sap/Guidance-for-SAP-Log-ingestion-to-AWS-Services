@@ -114,10 +114,10 @@ The following are provided by SAP when LogServ is enabled on the RISE landscape:
 
 | Detail | Example | Description |
 |--------|---------|-------------|
-| Source S3 Bucket | `sap-hec-clz-123456789012-us-east-1-hec99-xyz` | The CLZ bucket where LogServ writes logs |
-| SQS Queue Name | `sap-hec-clz-123456789012-us-east-1-hec99-xyz-queue` | Notification queue for new log files |
+| Source S3 Bucket | `sap-hec-clz-111122223333-us-east-1-hec99-xyz` | The CLZ bucket where LogServ writes logs |
+| SQS Queue Name | `sap-hec-clz-111122223333-us-east-1-hec99-xyz-queue` | Notification queue for new log files |
 
-The SAP account ID is typically embedded in the bucket/queue name (e.g. `123456789012`). You'll need to provide this as the `SourceAwsAccountId` parameter. The SQS ARN is constructed automatically by the template from the queue name, account ID, and deployment region.
+The SAP account ID is typically embedded in the bucket/queue name (e.g. `111122223333`). You'll need to provide this as the `SourceAwsAccountId` parameter. The SQS ARN is constructed automatically by the template from the queue name, account ID, and deployment region.
 
 ### Deployment
 
@@ -134,7 +134,7 @@ Use the included deploy script which auto-detects first-time vs update deploymen
 ```bash
 # Linux/macOS/WSL
 chmod +x deploy.sh
-./deploy.sh --region us-east-1 --profile my-aws-profile
+./deploy.sh --region us-east-1 --profile <aws-profile>
 ```
 
 The script automatically:
@@ -199,9 +199,9 @@ sam deploy --config-file samconfig-test.toml
 | `Environment` | No | *(blank)* | Environment suffix appended to resource names (e.g. `dev`, `prod`). Leave blank for no suffix. |
 | `DestBucketName` | **Yes** | | Destination S3 bucket name for processed logs. |
 | `SourceBucketName` | **Yes** | | Source S3 bucket name (the CLZ staging bucket). Also acts as an allowlist: events naming a different bucket are rejected before the object is read. Additional buckets can be permitted via the `SOURCE_BUCKET_ALLOWLIST` environment variable. |
-| `SourceSqsQueueName` | **Yes** | | SQS queue name (as provided by SAP). The full ARN is constructed automatically using this name, the `SourceAwsAccountId`, and the deployment region. Example: `sap-hec-clz-123456789012-us-east-1-hec99-xyz-queue` |
-| `SourceAwsAccountId` | **Yes** | | AWS account ID of the SAP RISE managed account that owns the source SQS queue and S3 bucket. Typically embedded in the bucket/queue name (e.g. `123456789012`). |
-| `IncludeCategories` | No | all | Comma-separated log categories to include. Leave blank to forward all categories (no filtering). When specified, only listed categories are forwarded — unlisted categories are silently dropped. Options: `abap`, `dns`, `hana`, `linux`, `sap`, `scc`, `webdispatcher`. |
+| `SourceSqsQueueName` | **Yes** | | SQS queue name (as provided by SAP). The full ARN is constructed automatically using this name, the `SourceAwsAccountId`, and the deployment region. Example: `sap-hec-clz-111122223333-us-east-1-hec99-xyz-queue` |
+| `SourceAwsAccountId` | **Yes** | | AWS account ID of the SAP RISE managed account that owns the source SQS queue and S3 bucket. Typically embedded in the bucket/queue name (e.g. `111122223333`). |
+| `IncludeCategories` | No | all | Comma-separated log categories to include. Leave blank to forward all categories (no filtering). When specified, only listed categories are forwarded — unlisted categories are silently dropped. Options: `abap`, `dns`, `hana`, `linux`, `sap`, `scc`, `webdispatcher`, `bobj_bi`, `bobj_bods`, `bobj_sacagent`, `sybase`, `java`, `windows`. |
 | `ExcludeSubcategories` | No | *(none)* | Comma-separated subcategories to exclude (e.g. `audit`, `proxy`, `slapd`). |
 | `MaxFileSizeMB` | No | `50` | Maximum file size in MB to process. Enforced against the object's real size before download; files exceeding the limit are skipped with a warning. Must be less than ~400 MB due to Lambda memory constraints (512 MB allocated). Recommended: 50. |
 | `DestPrefix` | No | `logserv/` | S3 key prefix for objects written to the destination bucket. |
@@ -215,7 +215,7 @@ sam deploy --config-file samconfig-test.toml
 | `CreateDestBucket` | No | `true` | Set to `false` if the destination bucket already exists. |
 | `EmitMetrics` | No | `false` | Enable CloudWatch EMF custom metrics. Adds ~$15–20/month in CloudWatch costs (see Cost Estimate section). |
 | `RetentionDays` | No | `365` | S3 lifecycle expiration in days for the destination bucket. Minimum: 1. LogServ source retention is 365 days — setting shorter means logs cannot be re-forwarded from source after local expiry. |
-| `AllowedPrincipalArns` | No | *(blank)* | Comma-separated IAM role/user ARNs granted read access to the destination bucket. Use specific ARNs (e.g. `arn:aws:iam::123456789012:role/MyAnalyticsRole`) for least-privilege cross-account access. |
+| `AllowedPrincipalArns` | No | *(blank)* | Comma-separated IAM role/user ARNs granted read access to the destination bucket. Use specific ARNs (e.g. `arn:aws:iam::111122223333:role/MyAnalyticsRole`) for least-privilege cross-account access. |
 | `EnableSQSTrigger` | No | `true` | Whether to create the SQS event source mapping. Set to `false` on **first deployment** to a new account, then immediately redeploy with `true`. See [Deployment](#deployment) for details. All subsequent updates should leave this as `true`. |
 | `AlarmNotificationTopicArn` | No | *(blank)* | SNS topic ARN for CloudWatch alarm notifications (DLQ, errors, throttles). Leave blank to disable notifications. |
 | `AccessLogBucketName` | No | *(blank)* | S3 bucket name for server access logging on the destination bucket. Leave blank to disable. See [Enabling S3 Access Logging](#enabling-s3-access-logging). |
@@ -400,7 +400,7 @@ If none of these conditions are met, Lambda remains the more cost-effective opti
 | **Source bucket pinning** | The bucket named in the S3 event is checked against an allowlist (`SOURCE_BUCKET_NAME` plus `SOURCE_BUCKET_ALLOWLIST`) before the object is read. Events naming any other bucket are rejected. Disabled if the allowlist is empty (a warning is logged at cold start). |
 | **File size limit** | Files exceeding `MaxFileSizeMB` (default 50MB) are rejected. The limit is enforced against the object's real `ContentLength` before the body is read into memory; the event-reported size is used only as an advisory pre-filter. |
 | **Decompression bomb protection** | Streaming decompression aborts if output exceeds `MAX_DECOMPRESSED_SIZE_MB` (default: 10× `MaxFileSizeMB` = 500MB). Prevents a small malicious `.gz` file from exhausting Lambda memory. |
-| **Fail on undecompressable input** | A file that signals gzip but fails to decompress is treated as an error (retried/DLQ), not stored as-is under a `.json` name. |
+| **Fail on undecompressable input** | A file that signals gzip but fails to decompress is treated as a permanent failure. The Lambda function logs it and skips it. It does not store the file as-is under a `.json` name, and it does not return the message to the queue. |
 | **Log sanitisation** | Untrusted values (S3 keys, bucket names, exception strings, message IDs, parsed body keys) are escaped before logging so control characters or newlines cannot forge CloudWatch log lines. |
 
 ### IAM & Access Control
@@ -645,6 +645,22 @@ LifecycleConfiguration:
 
 Steady state is the monthly storage bill once 365 days of logs are held. Figures cover storage only and use the list prices given under [Cost Estimate](#cost-estimate).
 
+## Clean up
+
+To remove the solution, delete the CloudFormation stack. Use the stack name from `samconfig.toml`:
+
+```bash
+sam delete --stack-name <stack-name> --region <region> --profile <aws-profile>
+```
+
+The stack deletion removes the Lambda function, the IAM role, the dead-letter queue, the alarms and the SQS event source mapping. It keeps the destination bucket, because the template sets `DeletionPolicy: Retain` on that bucket. The bucket keeps all forwarded logs.
+
+To remove the destination bucket, empty it first. The bucket has versioning enabled, so delete all object versions and delete markers, and then delete the bucket. Do this only after you confirm that no downstream consumer needs the logs.
+
 ## Notices
 
 Customers are responsible for making their own independent assessment of the information in this Guidance. This Guidance: (a) is for informational purposes only, (b) represents AWS current product offerings and practices, which are subject to change without notice, and (c) does not create any commitments or assurances from AWS and its affiliates, suppliers or licensors. AWS products or services are provided "as is" without warranties, representations, or conditions of any kind, whether express or implied. AWS responsibilities and liabilities to its customers are controlled by AWS agreements, and this Guidance is not part of, nor does it modify, any agreement between AWS and its customers.
+
+## License
+
+This library is licensed under the MIT-0 License. See the [LICENSE](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/blob/main/LICENSE) file.

@@ -1,0 +1,422 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+# logserv-cw-connector — CloudWatch Log Group Routing Rules
+#
+# Maps S3 source records to CloudWatch log group names.
+# Log group pattern: /sap-logserv/{sid}/{layer}/{log_name}
+#
+# Structure:
+#   - Each key under "groups" is a clz_dir/clz_subdir from the source JSON
+#   - "layer" maps to the CloudWatch naming standard layer code
+#   - Simple groups: just "layer" + "log_name"
+#   - Complex groups: "layer" + "rules" (ordered, first match wins) + "fallback"
+#
+# Rule matching (evaluated against clzfilename):
+#   - match:            exact filename match
+#   - prefix:           filename starts with
+#   - contains:         filename contains
+#   - source_contains:  additional check against the source field
+#
+# SID resolution (three tiers):
+#   1. If the group has "sid" set (e.g., "multi-sid") → use that value directly
+#   2. Otherwise → extract from source field via /usr/sap/{SID}/ → lowercase
+#   3. If extraction fails → "no-sid"
+#
+# Log stream is the host field value.
+#
+# Layer codes:
+#   os          — Operating system logs (Linux, Windows)
+#   hana        — SAP HANA database
+#   basis       — SAP Basis / NetWeaver / ABAP
+#   app         — SAP application-level logs
+#   ha          — High availability / cluster
+#   java        — SAP Java application server
+#   sybase-ase  — Sybase ASE database
+#   bobj        — SAP BusinessObjects
+#   aws         — AWS infrastructure logs (ALB, VPC Flow Logs, WAF)
+#   other       — Unrecognized / unmapped
+#
+# Global default: if clz_dir/clz_subdir is not found in groups below,
+# the record routes to /sap-logserv/no-sid/{default.layer}/{default.log_name}
+
+default:
+  layer: "other"
+  log_name: "unknown"
+
+groups:
+
+  # =========================================================================
+  # HANA Database
+  # =========================================================================
+
+  # Primary key used in S3 bucket
+  hana/tracelogs:
+    layer: hana
+    rules:
+      # --- backup / backint (source path determines systemdb vs tenant) ---
+      - match: "backup.log"
+        source_contains: "/DB_"
+        log_name: "backup-log-tenant"
+      - match: "backup.log"
+        log_name: "backup-log-systemdb"
+      - match: "backint.log"
+        source_contains: "/DB_"
+        log_name: "backint-log-tenant"
+      - match: "backint.log"
+        log_name: "backint-log-systemdb"
+
+      # --- alert traces (any service) ---
+      - contains: "_alert_"
+        log_name: "alert-trace"
+
+      # --- nameserver sub-traces ---
+      - prefix: "nameserver_"
+        contains: ".executed_statements."
+        log_name: "nameserver-executed-statements"
+      - prefix: "nameserver_"
+        contains: ".hdbcons."
+        log_name: "nameserver-hdbcons"
+      - prefix: "nameserver_"
+        log_name: "nameserver-trace"
+
+      # --- indexserver sub-traces ---
+      - prefix: "indexserver_"
+        contains: ".executed_statements."
+        log_name: "indexserver-executed-statements"
+      - prefix: "indexserver_"
+        contains: ".hdbcons."
+        log_name: "indexserver-hdbcons"
+      - prefix: "indexserver_"
+        contains: ".unloads."
+        log_name: "indexserver-unloads"
+      - prefix: "indexserver_"
+        contains: ".table_consistency_check."
+        log_name: "indexserver-table-consistency-check"
+      - prefix: "indexserver_"
+        log_name: "indexserver-trace"
+
+      # --- other HANA services ---
+      - prefix: "daemon_"
+        log_name: "daemon-trace"
+      - prefix: "dpserver_"
+        log_name: "dpserver-trace"
+      - prefix: "scriptserver_"
+        log_name: "scriptserver-trace"
+      - prefix: "compileserver_"
+        log_name: "compileserver-trace"
+      - prefix: "xsengine_"
+        log_name: "xsengine-trace"
+      - prefix: "preprocessor_"
+        log_name: "preprocessor-trace"
+      - prefix: "webdispatcher_"
+        log_name: "webdispatcher-trace"
+      - prefix: "system_availability_"
+        log_name: "system-availability-trace"
+      - prefix: "dev_icm_sec"
+        log_name: "icm-sec-trace"
+
+      # --- audit ---
+      - prefix: "audit"
+        log_name: "audit-log"
+
+    fallback: "other-trace"
+
+  # Aliases — LogServ doc uses hana/trace and hana/traces for the same data
+  hana/trace:
+    alias_of: "hana/tracelogs"
+
+  hana/traces:
+    alias_of: "hana/tracelogs"
+
+  hana/hanaaudit:
+    layer: hana
+    log_name: "audit-log"
+
+  # =========================================================================
+  # ABAP / Basis
+  # =========================================================================
+
+  abap/dispatcher:
+    layer: basis
+    log_name: "dispatcher"
+
+  abap/gateway:
+    layer: basis
+    log_name: "gateway-log"
+
+  abap/icm:
+    layer: basis
+    log_name: "icm-trace"
+
+  abap/messageserver:
+    layer: basis
+    log_name: "message-server"
+
+  abap/sapstartsrv:
+    layer: basis
+    log_name: "sapstartsrv-log"
+
+  abap/workprocess:
+    layer: basis
+    log_name: "work-process-trace"
+
+  abap/transport:
+    layer: basis
+    log_name: "transport"
+
+  abap/event:
+    layer: basis
+    log_name: "external-event"
+
+  abap/enqueueserver:
+    layer: basis
+    log_name: "enqueue-server"
+
+  # =========================================================================
+  # Java Application Server
+  # =========================================================================
+
+  java/deploy_traces:
+    layer: java
+    log_name: "deploy-traces"
+
+  java/jsmon_traces:
+    layer: java
+    log_name: "jsmon-traces"
+
+  java/jstart_traces:
+    layer: java
+    log_name: "jstart-traces"
+
+  java/java_server_traces:
+    layer: java
+    log_name: "server-traces"
+
+  java/icm_traces:
+    layer: java
+    log_name: "icm-traces"
+
+  java/security:
+    layer: java
+    log_name: "security-audit"
+
+  java/traces_logs:
+    layer: java
+    log_name: "traces-logs"
+
+  # =========================================================================
+  # DNS (landscape-level, not SID-specific)
+  # =========================================================================
+
+  dns/binddns:
+    sid: "multi-sid"
+    layer: os
+    log_name: "binddns"
+
+  # =========================================================================
+  # Linux / OS
+  # =========================================================================
+
+  linux/cron:
+    layer: os
+    log_name: "cron"
+
+  linux/linux_secure:
+    layer: os
+    rules:
+      - match: "firewall"
+        log_name: "firewall"
+      - match: "lastlog"
+        log_name: "lastlog"
+      - prefix: "sssd"
+        log_name: "sssd"
+      - match: "who"
+        log_name: "who"
+      - prefix: "zypper"
+        log_name: "zypper"
+      - prefix: "YaST2"
+        log_name: "yast"
+    fallback: "linux-secure"
+
+  # Standalone groups per LogServ doc (may appear as separate clz_subdir)
+  linux/lastlog:
+    layer: os
+    log_name: "lastlog"
+
+  linux/who:
+    layer: os
+    log_name: "who"
+
+  linux/localmessages:
+    layer: os
+    log_name: "localmessages"
+
+  linux/messages:
+    layer: os
+    log_name: "messages"
+
+  linux/pacemaker:
+    layer: ha
+    log_name: "pacemaker"
+
+  linux/proxy:
+    sid: "multi-sid"
+    layer: os
+    log_name: "proxy"
+
+  linux/slapd:
+    layer: os
+    log_name: "slapd"
+
+  linux/sudolog:
+    layer: os
+    log_name: "sudolog"
+
+  linux/warn:
+    layer: os
+    log_name: "warn"
+
+  # =========================================================================
+  # Windows / OS
+  # (clz_subdir values normalized: colons removed)
+  # =========================================================================
+
+  windows/WinEventLogApplication:
+    layer: os
+    log_name: "windows-application"
+
+  windows/WinEventLogSystem:
+    layer: os
+    log_name: "windows-system"
+
+  windows/WinEventLogSecurity:
+    layer: os
+    log_name: "windows-security"
+
+  # =========================================================================
+  # SAP Services
+  # =========================================================================
+
+  sap/saphostexec:
+    layer: basis
+    log_name: "saphostexec"
+
+  sap/saprouter:
+    sid: "multi-sid"
+    layer: basis
+    log_name: "saprouter"
+
+  sap/sapstartsrv:
+    layer: basis
+    log_name: "sapstartsrv-log"
+
+  # =========================================================================
+  # Sybase ASE Database
+  # =========================================================================
+
+  sybase/install:
+    layer: sybase-ase
+    log_name: "ase-logs"
+
+  # =========================================================================
+  # SCC (SAP Cloud Connector — landscape-level, not SID-specific)
+  # =========================================================================
+
+  scc/audit:
+    sid: "multi-sid"
+    layer: app
+    log_name: "scc-audit"
+
+  scc/tracelogs:
+    sid: "multi-sid"
+    layer: app
+    rules:
+      - prefix: "http_access"
+        log_name: "scc-access-log"
+      - prefix: "scc_core"
+        log_name: "scc-core-trace"
+    fallback: "scc-other"
+
+  # =========================================================================
+  # Web Dispatcher (SID-specific — source path contains /usr/sap/<SID>/W*)
+  # =========================================================================
+
+  webdispatcher/accesslog:
+    layer: app
+    log_name: "web-dispatcher-accesslog"
+
+  webdispatcher/devicm:
+    layer: app
+    log_name: "web-dispatcher-devicm"
+
+  webdispatcher/sapstartsrv:
+    layer: app
+    log_name: "web-dispatcher-sapstartsrv"
+
+  webdispatcher/process:
+    layer: app
+    log_name: "web-dispatcher-process"
+
+  webdispatcher/icm:
+    layer: app
+    log_name: "web-dispatcher-icm"
+
+  # =========================================================================
+  # SAP BusinessObjects (BOBJ)
+  # =========================================================================
+
+  bobj_bi/BI-IPS:
+    layer: bobj
+    log_name: "bi-logs"
+
+  bobj_bi/webapp:
+    layer: bobj
+    log_name: "bi-webapp"
+
+  bobj_bi/tomcat:
+    layer: bobj
+    log_name: "bi-tomcat"
+
+  bobj_bods/BODS:
+    layer: bobj
+    log_name: "bods-logs"
+
+  # =========================================================================
+  # SAP Analytics Cloud Agent (BOBJ)
+  # =========================================================================
+
+  bobj_sacagent/tomcat:
+    layer: bobj
+    log_name: "sacagent-tomcat"
+
+  # =========================================================================
+  # SAP Data Provisioning Agent
+  # =========================================================================
+
+  DP/frameworktrc:
+    layer: app
+    log_name: "dp-framework-trace"
+
+  DP/frameworkalert:
+    layer: app
+    log_name: "dp-framework-alert"
+
+  # =========================================================================
+  # AWS Infrastructure Logs (landscape-level, no SID)
+  # =========================================================================
+
+  AWSLogs/elasticloadbalancing:
+    sid: "multi-sid"
+    layer: aws
+    log_name: "elb-access-log"
+
+  AWSLogs/vpcflowlogs:
+    sid: "multi-sid"
+    layer: aws
+    log_name: "vpc-flow-log"
+
+  AWSLogs/WAFLogs:
+    sid: "multi-sid"
+    layer: aws
+    log_name: "waf-log"

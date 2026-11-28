@@ -1,0 +1,5 @@
+# Shell scripts run on Linux: keep LF line endings in the repository and in every checkout.
+* text=auto
+*.sh text eol=lf
+docs/deployment/run-scripts/ai-log-analyst-run text eol=lf
+docs/deployment/run-scripts/ai-log-analyst-run-for-last-hour text eol=lf

@@ -1,0 +1,6 @@
+# Runtime dependencies, pinned to the versions the server was tested with.
+mcp==1.30.0               # server.py uses FastMCP (MCP Python SDK v1); the CLI extra isn't needed
+boto3==1.43.126
+botocore==1.43.126
+python-dateutil==2.9.0.post0
+python-dotenv==1.2.4

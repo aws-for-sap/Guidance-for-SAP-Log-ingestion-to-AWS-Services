@@ -1,0 +1,176 @@
+#!/bin/bash
+# ai-log-analyst-run-batch
+# Runs the AI Log Analyst for several workload configs, one after another, under one lock.
+#
+# Usage: ai-log-analyst-run-batch [--days N] [--list FILE] [config.yaml | s3://bucket/key.yaml ...]
+#
+#   --days N     Analyze the last N whole UTC days (1-30), ending yesterday, for EVERY config.
+#                Without it, each config uses its own number_of_days_to_look_back.
+#   --list FILE  Read config paths from FILE, one per line. Blank lines and lines starting
+#                with # are ignored. Can be combined with configs given on the command line.
+#
+# Scope: this script holds no list of systems. The systems in a batch are the workload
+# configs you pass (one config per system); the log groups analyzed for each system are
+# set by cloudwatch_log_groups_to_process inside that config.
+#
+# Examples:
+#   ai-log-analyst-run-batch --list /opt/ai-log-analyst/config/sap-full.list
+#   ai-log-analyst-run-batch --days 3 /opt/ai-log-analyst/config/prd-*.yaml
+# From the app user's crontab, call it WITHOUT sudo:
+#   0 1 * * * /usr/local/bin/ai-log-analyst-run-batch --list /opt/ai-log-analyst/config/sap-full.list >/dev/null 2>&1
+# Show the commands without running the analyst:
+#   DRY_RUN=1 ai-log-analyst-run-batch --list /opt/ai-log-analyst/config/sap-full.list
+#
+# Each config is run through the standard wrapper, ai-log-analyst-run, so its run log,
+# stderr log and run-history.log entry are written exactly as for a single run. One config
+# failing does not stop the others. The exit code is 0 only if every config exited 0.
+#
+# Lock: every batch takes the same lock file, so two batches scheduled close together run
+# one after the other instead of at the same time. A batch that cannot get the lock exits 1,
+# unless AILOG_LOCK_WAIT is set, in which case it waits up to that many seconds first:
+#   AILOG_LOCK_WAIT=5400 ai-log-analyst-run-batch --list ...
+# The lock covers batches only. A run started directly with ai-log-analyst-run does not
+# take it.
+#
+# Environment (all optional):
+#   AILOG_RUNNER     wrapper to call (default /usr/local/bin/ai-log-analyst-run)
+#   AILOG_LOCK_FILE  lock file (default /opt/ai-log-analyst/run/ai-log-analyst-batch.lock)
+#   AILOG_LOCK_WAIT  seconds to wait for the lock (default 0: fail at once)
+#   DRY_RUN=1        print each command instead of running it; no lock is taken
+set -uo pipefail
+export TZ=UTC
+
+RUNNER="${AILOG_RUNNER:-/usr/local/bin/ai-log-analyst-run}"
+LOCK_FILE="${AILOG_LOCK_FILE:-/opt/ai-log-analyst/run/ai-log-analyst-batch.lock}"
+LOCK_WAIT="${AILOG_LOCK_WAIT:-0}"
+DRY_RUN="${DRY_RUN:-0}"
+
+usage() {
+  echo "Usage: ai-log-analyst-run-batch [--days N] [--list FILE] [config.yaml|s3://... ...]" >&2
+  exit 2
+}
+ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# ---- arguments ----
+DAYS=""
+CONFIGS=()
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --days)
+      [ "$#" -ge 2 ] || usage
+      DAYS="$2"; shift 2 ;;
+    --list)
+      [ "$#" -ge 2 ] || usage
+      if [ ! -f "$2" ]; then echo "ERROR: list file not found: $2" >&2; exit 2; fi
+      while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"                                   # tolerate CRLF list files
+        line="${line#"${line%%[![:space:]]*}"}"                # trim leading space
+        line="${line%"${line##*[![:space:]]}"}"                # trim trailing space
+        case "$line" in ''|'#'*) continue ;; esac
+        CONFIGS+=("$line")
+      done < "$2"
+      shift 2 ;;
+    --starttime|--endtime)
+      echo "ERROR: $1 is not supported here. Use --days, or ai-log-analyst-run for an exact window." >&2
+      exit 2 ;;
+    -h|--help) usage ;;
+    -*) echo "ERROR: unknown option: $1" >&2; usage ;;
+    *) CONFIGS+=("$1"); shift ;;
+  esac
+done
+
+[ "${#CONFIGS[@]}" -gt 0 ] || { echo "ERROR: no workload configs given." >&2; usage; }
+
+WINDOW=()
+if [ -n "$DAYS" ]; then
+  if ! [[ "$DAYS" =~ ^[0-9]+$ ]] || [ "$DAYS" -lt 1 ] || [ "$DAYS" -gt 30 ]; then
+    echo "ERROR: --days must be a whole number from 1 to 30, got '$DAYS'." >&2
+    exit 2
+  fi
+  # Read the clock once, so every config in the batch gets the same window.
+  NOW=$(date -u +%s) || exit 1
+  START=$(date -u -d "@$(( NOW - DAYS * 86400 ))" +%Y-%m-%dT00:00:00) || exit 1
+  END=$(date -u -d "@$(( NOW - 86400 ))" +%Y-%m-%dT23:59:59) || exit 1
+  WINDOW=(--starttime "$START" --endtime "$END")
+fi
+
+if ! [[ "$LOCK_WAIT" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: AILOG_LOCK_WAIT must be whole seconds, got '$LOCK_WAIT'." >&2
+  exit 2
+fi
+
+# ---- pre-flight: fail before any run if something is missing ----
+if [ ! -x "$RUNNER" ]; then
+  echo "ERROR: $RUNNER not found or not executable. Set AILOG_RUNNER to the run wrapper." >&2
+  exit 1
+fi
+MISSING=0
+for i in "${!CONFIGS[@]}"; do
+  c="${CONFIGS[$i]}"
+  case "$c" in
+    s3://*) ;;                                   # checked by the analyst when it runs
+    *)
+      if [ -f "$c" ]; then
+        CONFIGS[i]="$(realpath "$c")"
+      else
+        echo "ERROR: config not found: $c" >&2
+        MISSING=1
+      fi ;;
+  esac
+done
+[ "$MISSING" -eq 0 ] || exit 1
+
+# ---- lock ----
+if [ "$DRY_RUN" != "1" ]; then
+  if ! command -v flock >/dev/null 2>&1; then
+    echo "ERROR: flock not found (package util-linux)." >&2
+    exit 1
+  fi
+  exec 9>>"$LOCK_FILE" || { echo "ERROR: cannot open lock file $LOCK_FILE" >&2; exit 1; }
+  GOT_LOCK=0
+  if [ "$LOCK_WAIT" -gt 0 ]; then
+    echo "[i] $(ts) waiting up to ${LOCK_WAIT}s for $LOCK_FILE"
+    flock -w "$LOCK_WAIT" 9 && GOT_LOCK=1
+  else
+    flock -n 9 && GOT_LOCK=1
+  fi
+  if [ "$GOT_LOCK" -ne 1 ]; then
+    echo "ERROR: $(ts) another batch holds $LOCK_FILE. Nothing was run." >&2
+    [ "$LOCK_WAIT" -eq 0 ] && echo "       Set AILOG_LOCK_WAIT=<seconds> to wait instead." >&2
+    exit 1
+  fi
+fi
+
+# ---- run ----
+echo "[i] $(ts) ai-log-analyst-run-batch: ${#CONFIGS[@]} config(s)"
+if [ -n "$DAYS" ]; then
+  echo "[i] window: ${START} to ${END} UTC (${DAYS} day(s)) for every config"
+else
+  echo "[i] window: each config's own number_of_days_to_look_back"
+fi
+
+RCS=()
+OVERALL=0
+for c in "${CONFIGS[@]}"; do
+  # ${WINDOW[@]+...} keeps an empty array safe under set -u on bash before 4.4
+  CMD=("$RUNNER" "$c" ${WINDOW[@]+"${WINDOW[@]}"})
+  if [ "$DRY_RUN" = "1" ]; then
+    printf '%q ' "${CMD[@]}"; echo
+    RCS+=("-")
+    continue
+  fi
+  echo "[i] $(ts) start: $c"
+  "${CMD[@]}"
+  rc=$?
+  RCS+=("$rc")
+  [ "$rc" -eq 0 ] || OVERALL=1
+  echo "[i] $(ts) end:   $c  exit=$rc"
+done
+
+# ---- summary ----
+echo "[i] $(ts) summary"
+for i in "${!CONFIGS[@]}"; do
+  printf '    exit=%-3s %s\n' "${RCS[$i]}" "${CONFIGS[$i]}"
+done
+echo "[i] ai-log-analyst-run-batch exit code: $OVERALL"
+exit "$OVERALL"

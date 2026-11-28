@@ -11,3 +11,6 @@ secrets.json
 .$*.bkp
 .DS_Store
 Thumbs.db
+
+# Local state written by the Holmes security scanner
+.holmes/

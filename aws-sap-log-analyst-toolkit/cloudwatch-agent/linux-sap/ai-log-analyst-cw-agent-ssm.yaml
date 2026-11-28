@@ -1,0 +1,726 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  SSM Command Document for deploying CloudWatch Agent log configuration
+  for the AI Log Analyst solution. Supports single-host SAP ABAP systems and
+  distributed or highly available (Pacemaker) ABAP and HANA systems, plus
+  non-core SAP workloads (SAP Cloud Connector, HANA DP Agent, and the Redwood
+  RunMyJobs job scheduler) via the WorkloadType parameter.
+
+Resources:
+  DeployCWAgentLogConfig:
+    Type: 'AWS::SSM::Document'
+    Properties:
+      Name: AILogAnalyst-DeployCWAgentConfig
+      DocumentFormat: YAML
+      DocumentType: Command
+      UpdateMethod: Replace
+      Content:
+        schemaVersion: '2.2'
+        description: >
+          Deploy CloudWatch Agent JSON configuration for AI Log Analyst.
+          Automatically detects server role (HANA, ASCS/ERS, PAS, AAS, or single-host)
+          and generates the appropriate log collection config following the
+          /sap/{sid}/{layer}/{log-name} naming convention.
+        parameters:
+          SAPSID:
+            type: String
+            description: 'SAP System ID (e.g., S4H, PRD). Required for WorkloadType=sap-abap; ignored (leave as NON) for non-core workloads.'
+            default: 'NON'
+            allowedPattern: '^[A-Z][A-Z0-9]{2}$'
+          HANASID:
+            type: String
+            description: 'HANA System ID (e.g., HDB, HP1). Leave as NONE if no HANA on this host.'
+            default: 'NONE'
+            allowedPattern: '^(NONE|[A-Z][A-Z0-9]{2})$'
+          HANAInstanceNumber:
+            type: String
+            description: 'HANA instance number (e.g., 00, 01). Leave as 00 if default.'
+            default: '00'
+            allowedPattern: '^[0-9]{2}$'
+          ASCSInstanceNumber:
+            type: String
+            description: 'ASCS instance number (e.g., 10, 01)'
+            default: '10'
+            allowedPattern: '^[0-9]{2}$'
+          ERSInstanceNumber:
+            type: String
+            description: 'ERS instance number (e.g., 12, 02). Only used for HA ASCS/ERS clusters.'
+            default: '12'
+            allowedPattern: '^[0-9]{2}$'
+          AppServerInstance:
+            type: String
+            description: 'Application server instance number (e.g., 01 for PAS D01, 00 for AAS D00). Use AUTO to detect from lssap.'
+            default: 'AUTO'
+            allowedPattern: '^(AUTO|[0-9]{2})$'
+          BackupExistingConfig:
+            type: String
+            description: 'Backup existing CW Agent config before replacing'
+            default: 'true'
+            allowedValues:
+              - 'true'
+              - 'false'
+          WorkloadType:
+            type: String
+            description: >
+              Workload type. sap-abap (default) = SID-based ABAP/HANA auto-detection.
+              Non-core types deploy a fixed collect_list: cloud-connector (SAP Cloud
+              Connector), dp-agent (HANA Data Provisioning Agent), job-scheduler
+              (Redwood RunMyJobs / RMJ).
+            default: 'sap-abap'
+            allowedValues:
+              - 'sap-abap'
+              - 'cloud-connector'
+              - 'dp-agent'
+              - 'job-scheduler'
+          WorkloadEnvironment:
+            type: String
+            description: >
+              Environment token used in the log-group path for cloud-connector and
+              job-scheduler (e.g. /sap/scc/<env>/... and /sap/rmj/<env>/...). Ignored
+              for sap-abap and dp-agent (dp-agent separates by SID).
+            default: 'prd'
+            allowedValues:
+              - 'sbx'
+              - 'dev'
+              - 'pp'
+              - 'prd'
+          DPAgentSID:
+            type: String
+            description: 'HANA DP Agent SID for WorkloadType=dp-agent (e.g., DPA). Drives path /usr/sap/<SID>/dataprovagent and log group /sap/<sid>/dpagent/... . Leave NONE otherwise.'
+            default: 'NONE'
+            allowedPattern: '^(NONE|[A-Z][A-Z0-9]{2,4})$'
+          RMJCollectAppLogs:
+            type: String
+            description: >
+              WorkloadType=job-scheduler only. Set 'true' on the ONE designated node
+              to collect the shared-EFS RMJ app logs (scheduler/tomcat/norowsupdated/
+              db-init). Set 'false' on the other node(s) to avoid double-ingestion of
+              the same EFS files. Cluster (Pacemaker/Corosync) and OS logs are collected
+              on all nodes regardless.
+            default: 'false'
+            allowedValues:
+              - 'true'
+              - 'false'
+        mainSteps:
+          - name: DeployCWAgentConfig
+            action: 'aws:runShellScript'
+            inputs:
+              timeoutSeconds: 300
+              runCommand:
+                - |
+                  #!/bin/bash
+                  set -e
+
+                  # ============================================================
+                  # AI Log Analyst - CloudWatch Agent Configuration Deployment
+                  # ============================================================
+                  SAP_SID="{{ SAPSID }}"
+                  HANA_SID="{{ HANASID }}"
+                  HANA_INST="{{ HANAInstanceNumber }}"
+                  ASCS_INST="{{ ASCSInstanceNumber }}"
+                  ERS_INST="{{ ERSInstanceNumber }}"
+                  APP_INST="{{ AppServerInstance }}"
+                  BACKUP="{{ BackupExistingConfig }}"
+                  WORKLOAD_TYPE="{{ WorkloadType }}"
+                  WL_ENV="{{ WorkloadEnvironment }}"
+                  DP_SID="{{ DPAgentSID }}"
+                  RMJ_APP="{{ RMJCollectAppLogs }}"
+
+                  SAP_SID_LOWER=$(echo "$SAP_SID" | tr '[:upper:]' '[:lower:]')
+                  HANA_SID_LOWER=$(echo "$HANA_SID" | tr '[:upper:]' '[:lower:]')
+                  DP_SID_LOWER=$(echo "$DP_SID" | tr '[:upper:]' '[:lower:]')
+
+                  # ---- Validate required params per workload type ----
+                  if [ "$WORKLOAD_TYPE" = "sap-abap" ] && [ "$SAP_SID" = "NON" ]; then
+                      echo "❌ ERROR: SAPSID is required for WorkloadType=sap-abap."
+                      exit 1
+                  fi
+                  if [ "$WORKLOAD_TYPE" = "dp-agent" ] && [ "$DP_SID" = "NONE" ]; then
+                      echo "❌ ERROR: DPAgentSID is required for WorkloadType=dp-agent (e.g., DPA)."
+                      exit 1
+                  fi
+
+                  # SAP-ABAP instance auto-detection (skipped for non-core workloads)
+                  if [ "$WORKLOAD_TYPE" = "sap-abap" ]; then
+                  # Auto-detect app server instance number if set to AUTO
+                  if [ "$APP_INST" = "AUTO" ]; then
+                      DETECTED_INST=$(ls -d /usr/sap/${SAP_SID}/D[0-9][0-9] 2>/dev/null | head -1 | grep -oE 'D[0-9]{2}$' | sed 's/D//')
+                      if [ -n "$DETECTED_INST" ]; then
+                          APP_INST="$DETECTED_INST"
+                          echo "✅ Auto-detected app server instance: D${APP_INST}"
+                      else
+                          APP_INST="01"
+                          echo "⚠️ Could not auto-detect app server instance, defaulting to D01"
+                      fi
+                  fi
+
+                  # Auto-detect HANA instance number from filesystem if HANA SID is provided
+                  if [ "$HANA_SID" != "NONE" ]; then
+                      DETECTED_HANA_INST=$(ls -d /usr/sap/${HANA_SID}/HDB[0-9][0-9] 2>/dev/null | head -1 | grep -oE 'HDB[0-9]{2}$' | sed 's/HDB//')
+                      if [ -n "$DETECTED_HANA_INST" ]; then
+                          HANA_INST="$DETECTED_HANA_INST"
+                          echo "✅ Auto-detected HANA instance: HDB${HANA_INST}"
+                      fi
+                  fi
+
+                  # Auto-detect ASCS instance number from filesystem
+                  DETECTED_ASCS=$(ls -d /usr/sap/${SAP_SID}/ASCS[0-9][0-9] 2>/dev/null | head -1 | grep -oE 'ASCS[0-9]{2}$' | sed 's/ASCS//')
+                  if [ -n "$DETECTED_ASCS" ]; then
+                      ASCS_INST="$DETECTED_ASCS"
+                      echo "✅ Auto-detected ASCS instance: ASCS${ASCS_INST}"
+                  fi
+
+                  # Auto-detect ERS instance number from filesystem
+                  DETECTED_ERS=$(ls -d /usr/sap/${SAP_SID}/ERS[0-9][0-9] 2>/dev/null | head -1 | grep -oE 'ERS[0-9]{2}$' | sed 's/ERS//')
+                  if [ -n "$DETECTED_ERS" ]; then
+                      ERS_INST="$DETECTED_ERS"
+                      echo "✅ Auto-detected ERS instance: ERS${ERS_INST}"
+                  fi
+                  fi  # end SAP-ABAP instance auto-detection
+
+                  CW_AGENT_DIR="/opt/aws/amazon-cloudwatch-agent/etc"
+                  CW_AGENT_CONFIG="${CW_AGENT_DIR}/amazon-cloudwatch-agent.json"
+                  CW_AGENT_CTL="/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl"
+                  CW_AGENT_DROPIN_DIR="/etc/systemd/system/amazon-cloudwatch-agent.service.d"
+                  # fetch-config -c file:<path> MOVES the source JSON into amazon-cloudwatch-agent.d/,
+                  # so on any re-run the live config is this file, not CW_AGENT_CONFIG.
+                  CW_AGENT_LIVE_CONFIG="${CW_AGENT_DIR}/amazon-cloudwatch-agent.d/file_amazon-cloudwatch-agent.json"
+
+                  # ---- Timestamp parsing (per log file) ----
+                  # Without timestamp_format the agent stamps each event with the time it READ the
+                  # line. After any agent outage it replays the backlog from its saved offset, and
+                  # every replayed line is then stamped with the replay time, so days of logs can
+                  # land as one short burst. These formats make the agent use the timestamp inside
+                  # each line instead.
+                  #   syslog-format files  "Nov 10 15:00:37"      -> %b %-d %H:%M:%S   (layout "Jan _2", matches "Nov  1")
+                  #   pacemaker/corosync   "Nov 10 15:00:37.123"  -> %b %-d %H:%M:%S%f (%f already includes the dot)
+                  #   dnf.log              "2026-11-10T15:00:37+0000" -> %Y-%m-%dT%H:%M:%S%z (carries its own offset)
+                  # Syslog-format lines carry no zone, so the agent must be told the host's zone. Nodes
+                  # of one cluster can be set to different zones (one UTC, one local time), so this
+                  # is detected per host. This does NOT change the host timezone.
+                  HOST_TZ=$(timedatectl show -p Timezone --value 2>/dev/null || true)
+                  case "$HOST_TZ" in
+                      UTC|Etc/UTC|Universal|Zulu|Etc/Zulu) CW_TZ="UTC" ;;
+                      *) CW_TZ="Local" ;;
+                  esac
+                  TS_SYSLOG="\"timestamp_format\": \"%b %-d %H:%M:%S\", \"timezone\": \"${CW_TZ}\","
+                  TS_CLUSTER="\"timestamp_format\": \"%b %-d %H:%M:%S%f\", \"timezone\": \"${CW_TZ}\","
+                  TS_DNF="\"timestamp_format\": \"%Y-%m-%dT%H:%M:%S%z\","
+
+                  echo "============================================"
+                  echo "AI Log Analyst - CW Agent Config Deployment"
+                  echo "============================================"
+                  echo "Workload Type: $WORKLOAD_TYPE"
+                  echo "SAP SID: $SAP_SID ($SAP_SID_LOWER)"
+                  echo "HANA SID: $HANA_SID ($HANA_SID_LOWER)"
+                  echo "HANA Instance: HDB${HANA_INST}"
+                  echo "ASCS Instance: ASCS${ASCS_INST}"
+                  echo "ERS Instance: ERS${ERS_INST}"
+                  echo "App Server Instance: D${APP_INST}"
+                  echo "Host timezone: ${HOST_TZ:-unknown} -> agent timezone: ${CW_TZ}"
+                  echo "============================================"
+
+                  # ============================================================
+                  # Step 1: Detect server role (SAP-ABAP only; non-core workloads
+                  # are driven by WorkloadType and skip SID-based role detection)
+                  # ============================================================
+                  ROLE="non-core"
+                  IS_CLUSTER=false
+                  HAS_HANA=false
+                  HAS_SAP_APP=false
+                  HAS_ASCS=false
+
+                  if [ "$WORKLOAD_TYPE" = "sap-abap" ]; then
+                  ROLE="unknown"
+
+                  # Check for cluster
+                  if crm_mon -1 &>/dev/null 2>&1; then
+                      IS_CLUSTER=true
+                      echo "✅ Pacemaker cluster detected"
+                  fi
+
+                  # Check for HANA
+                  if [ -d "/usr/sap/${HANA_SID}/HDB${HANA_INST}" ] && [ "$HANA_SID" != "NONE" ]; then
+                      HAS_HANA=true
+                      echo "✅ HANA instance found: /usr/sap/${HANA_SID}/HDB${HANA_INST}"
+                  fi
+
+                  # Check for SAP application server (D01, D00, etc.)
+                  if [ -d "/usr/sap/${SAP_SID}/D${APP_INST}" ]; then
+                      HAS_SAP_APP=true
+                      echo "✅ SAP App Server found: /usr/sap/${SAP_SID}/D${APP_INST}"
+                  elif [ -n "$(ls -d /usr/sap/${SAP_SID}/D[0-9][0-9] 2>/dev/null | head -1)" ]; then
+                      # Fallback: find any D## instance on this host
+                      FOUND_DIR=$(ls -d /usr/sap/${SAP_SID}/D[0-9][0-9] 2>/dev/null | head -1)
+                      APP_INST=$(basename "$FOUND_DIR" | sed 's/D//')
+                      HAS_SAP_APP=true
+                      echo "✅ SAP App Server found (auto-detected): $FOUND_DIR"
+                  fi
+
+                  # Check for ASCS
+                  if [ -d "/usr/sap/${SAP_SID}/ASCS${ASCS_INST}" ]; then
+                      HAS_ASCS=true
+                      echo "✅ ASCS instance found: /usr/sap/${SAP_SID}/ASCS${ASCS_INST}"
+                  fi
+
+                  # Determine role
+                  if [ "$HAS_HANA" = true ] && [ "$HAS_SAP_APP" = true ] && [ "$HAS_ASCS" = true ]; then
+                      ROLE="single-host"
+                      echo "📋 Role: SINGLE-HOST (all components on one server)"
+                  elif [ "$HAS_HANA" = true ] && [ "$IS_CLUSTER" = true ]; then
+                      ROLE="hana-cluster"
+                      echo "📋 Role: HANA CLUSTER node"
+                  elif [ "$HAS_ASCS" = true ] && [ "$IS_CLUSTER" = true ]; then
+                      ROLE="ascs-ers-cluster"
+                      echo "📋 Role: ASCS/ERS CLUSTER node"
+                  elif [ "$HAS_SAP_APP" = true ]; then
+                      ROLE="app-server"
+                      echo "📋 Role: SAP APPLICATION SERVER (D${APP_INST})"
+                  elif [ "$HAS_HANA" = true ]; then
+                      ROLE="hana-standalone"
+                      echo "📋 Role: HANA STANDALONE (non-clustered)"
+                  else
+                      echo "⚠️ Could not determine server role. Deploying minimal OS-only config."
+                      ROLE="os-only"
+                  fi
+
+                  # ============================================================
+                  # Step 2: Detect HANA trace hostname(s)
+                  # ============================================================
+                  HANA_TRACE_HOSTS=()
+                  if [ "$HAS_HANA" = true ]; then
+                      for dir in /usr/sap/${HANA_SID}/HDB${HANA_INST}/*/trace; do
+                          if [ -d "$dir" ]; then
+                              hostname_dir=$(basename $(dirname "$dir"))
+                              HANA_TRACE_HOSTS+=("$hostname_dir")
+                              echo "✅ HANA trace hostname: $hostname_dir"
+                          fi
+                      done
+                  fi
+                  fi  # end SAP-ABAP role detection
+
+                  # ============================================================
+                  # Step 3: Backup existing config
+                  # ============================================================
+                  # Back up whichever copy exists. After the first run CW_AGENT_CONFIG is gone
+                  # (fetch-config moved it into amazon-cloudwatch-agent.d/), so the live copy is
+                  # the one to keep. The backup goes in CW_AGENT_DIR, NOT in the .d directory,
+                  # because fetch-config replaces the contents of .d.
+                  BACKUP_FILE=""
+                  if [ "$BACKUP" = "true" ]; then
+                      for src in "$CW_AGENT_CONFIG" "$CW_AGENT_LIVE_CONFIG"; do
+                          if [ -f "$src" ]; then
+                              BACKUP_FILE="${CW_AGENT_DIR}/amazon-cloudwatch-agent.json.backup.$(date +%s)"
+                              cp "$src" "$BACKUP_FILE"
+                              echo "✅ Existing config ($src) backed up to: $BACKUP_FILE"
+                              break
+                          fi
+                      done
+                  fi
+
+                  # ============================================================
+                  # Step 4: Generate metrics section (common to all roles)
+                  # ============================================================
+                  generate_metrics() {
+                      cat <<'METRICS_EOF'
+                    "metrics": {
+                      "namespace": "CWAgent",
+                      "append_dimensions": {
+                        "InstanceId": "${aws:InstanceId}"
+                      },
+                      "metrics_collected": {
+                        "cpu": {
+                          "measurement": [
+                            {"name": "cpu_usage_idle", "rename": "CPU_IDLE_PERCENT", "unit": "Percent"},
+                            {"name": "cpu_usage_iowait", "unit": "Percent"},
+                            {"name": "cpu_usage_user", "unit": "Percent"},
+                            {"name": "cpu_usage_system", "unit": "Percent"}
+                          ],
+                          "metrics_collection_interval": 60,
+                          "totalcpu": false
+                        },
+                        "disk": {
+                          "measurement": [
+                            {"name": "used_percent", "rename": "DISK_USED_PERCENT", "unit": "Percent"},
+                            {"name": "inodes_free"}
+                          ],
+                          "metrics_collection_interval": 60
+                        },
+                        "diskio": {
+                          "measurement": ["io_time"],
+                          "metrics_collection_interval": 60
+                        },
+                        "mem": {
+                          "measurement": [
+                            {"name": "mem_used_percent", "rename": "MEMORY_USED_PERCENT", "unit": "Percent"},
+                            {"name": "mem_available_percent", "rename": "MEMORY_IDLE_PERCENT", "unit": "Percent"}
+                          ],
+                          "metrics_collection_interval": 60
+                        },
+                        "swap": {
+                          "measurement": [
+                            {"name": "swap_used_percent", "rename": "SWAP_USED_PERCENT", "unit": "Percent"}
+                          ],
+                          "metrics_collection_interval": 60
+                        }
+                      }
+                    },
+                  METRICS_EOF
+                  }
+
+                  # ============================================================
+                  # Step 5: Generate log entries by category
+                  # ============================================================
+
+                  # --- OS Logs (common to all) ---
+                  generate_os_logs() {
+                      local sid_lower=$1
+                      cat <<EOF
+                          {"file_path": "/var/log/messages",              "log_group_name": "/sap/${sid_lower}/os/messages",         "log_stream_name": "{hostname}", ${TS_SYSLOG} "retention_in_days": 90},
+                          {"file_path": "/var/log/audit/audit.log",       "log_group_name": "/sap/${sid_lower}/os/audit",            "log_stream_name": "{hostname}", "retention_in_days": 365},
+                          {"file_path": "/var/log/secure",                "log_group_name": "/sap/${sid_lower}/os/secure",           "log_stream_name": "{hostname}", ${TS_SYSLOG} "retention_in_days": 365},
+                          {"file_path": "/var/log/cron",                  "log_group_name": "/sap/${sid_lower}/os/cron",             "log_stream_name": "{hostname}", ${TS_SYSLOG} "retention_in_days": 90},
+                          {"file_path": "/var/log/dnf.log",               "log_group_name": "/sap/${sid_lower}/os/package-history",  "log_stream_name": "{hostname}", ${TS_DNF} "retention_in_days": 90},
+                          {"file_path": "/var/crash/*/vmcore-dmesg.txt",  "log_group_name": "/sap/${sid_lower}/os/kdump",            "log_stream_name": "{hostname}", "retention_in_days": 365}
+                  EOF
+                  }
+
+                  # --- ASCS Logs ---
+                  generate_ascs_logs() {
+                      local sap_sid=$1
+                      local sid_lower=$2
+                      local ascs_inst=$3
+                      cat <<EOF
+                          ,{"file_path": "/usr/sap/${sap_sid}/ASCS${ascs_inst}/work/dev_ms",          "log_group_name": "/sap/${sid_lower}/basis/message-server",   "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/ASCS${ascs_inst}/work/dev_enq_server",  "log_group_name": "/sap/${sid_lower}/basis/enqueue-server",   "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/ASCS${ascs_inst}/work/sapstart.log",    "log_group_name": "/sap/${sid_lower}/basis/sapstart-log",     "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/ASCS${ascs_inst}/work/sapstartsrv.log", "log_group_name": "/sap/${sid_lower}/basis/sapstartsrv-log",  "log_stream_name": "{hostname}", "retention_in_days": 90}
+                  EOF
+                  }
+
+                  # --- ERS Logs ---
+                  generate_ers_logs() {
+                      local sap_sid=$1
+                      local sid_lower=$2
+                      local ers_inst=$3
+                      cat <<EOF
+                          ,{"file_path": "/usr/sap/${sap_sid}/ERS${ers_inst}/work/dev_enq_replicator", "log_group_name": "/sap/${sid_lower}/basis/enqueue-replicator", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/ERS${ers_inst}/work/sapstart.log",       "log_group_name": "/sap/${sid_lower}/basis/sapstart-log",      "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/ERS${ers_inst}/work/sapstartsrv.log",    "log_group_name": "/sap/${sid_lower}/basis/sapstartsrv-log",   "log_stream_name": "{hostname}", "retention_in_days": 90}
+                  EOF
+                  }
+
+                  # --- App Server Logs ---
+                  generate_app_logs() {
+                      local sap_sid=$1
+                      local sid_lower=$2
+                      local app_inst=$3
+                      cat <<EOF
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/work/dev_w*",          "log_group_name": "/sap/${sid_lower}/basis/work-process-trace", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/work/dev_disp",        "log_group_name": "/sap/${sid_lower}/basis/dispatcher",         "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/work/dev_icm",         "log_group_name": "/sap/${sid_lower}/basis/icm-trace",          "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/work/gw_log*",         "log_group_name": "/sap/${sid_lower}/basis/gateway-log",        "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/work/dev_rfc*",        "log_group_name": "/sap/${sid_lower}/basis/rfc-log",            "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/work/sapstart.log",    "log_group_name": "/sap/${sid_lower}/basis/sapstart-log",       "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/work/sapstartsrv.log", "log_group_name": "/sap/${sid_lower}/basis/sapstartsrv-log",    "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${sap_sid}/D${app_inst}/log/audit_*",          "log_group_name": "/sap/${sid_lower}/app/security-audit-sm20",  "log_stream_name": "{hostname}", "retention_in_days": 365}
+                  EOF
+                  }
+
+                  # --- HANA Logs (for each trace hostname) ---
+                  # Service traces are matched as <service>_<host>.<port>.<rotation>.trc. A
+                  # plain <service>_*.trc would also match that service's alert trace,
+                  # nameserver_history.trc, expensive-statement traces and rtedumps, and the
+                  # agent follows only the newest file a pattern matches. The port is not
+                  # fixed (tenant index servers often use 3<NN>40 rather than 3<NN>03).
+                  generate_hana_logs() {
+                      local hana_sid=$1
+                      local hana_sid_lower=$2
+                      local hana_inst=$3
+                      local trace_host=$4
+                      local trace_path="/usr/sap/${hana_sid}/HDB${hana_inst}/${trace_host}/trace"
+                      cat <<EOF
+                          ,{"file_path": "${trace_path}/nameserver_*.[0-9][0-9][0-9][0-9][0-9].[0-9][0-9][0-9].trc",  "log_group_name": "/sap/${hana_sid_lower}/hana/nameserver-trace",     "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/nameserver_alert_*.trc",              "log_group_name": "/sap/${hana_sid_lower}/hana/nameserver-alert",     "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/compileserver_alert_*.trc",           "log_group_name": "/sap/${hana_sid_lower}/hana/compileserver-alert",  "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/preprocessor_alert_*.trc",            "log_group_name": "/sap/${hana_sid_lower}/hana/preprocessor-alert",   "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/webdispatcher_alert_*.trc",           "log_group_name": "/sap/${hana_sid_lower}/hana/webdispatcher-alert",  "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/indexserver_*.[0-9][0-9][0-9][0-9][0-9].[0-9][0-9][0-9].trc",  "log_group_name": "/sap/${hana_sid_lower}/hana/indexserver-trace",    "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/indexserver_alert_*.trc", "log_group_name": "/sap/${hana_sid_lower}/hana/indexserver-alert", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/diserver_alert_*.trc",    "log_group_name": "/sap/${hana_sid_lower}/hana/diserver-alert",    "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/dpserver_alert_*.trc",    "log_group_name": "/sap/${hana_sid_lower}/hana/dpserver-alert",    "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/scriptserver_alert_*.trc","log_group_name": "/sap/${hana_sid_lower}/hana/scriptserver-alert", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/xsengine_alert_*.trc",    "log_group_name": "/sap/${hana_sid_lower}/hana/xsengine-alert",    "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/docstore_alert_*.trc",    "log_group_name": "/sap/${hana_sid_lower}/hana/docstore-alert",    "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/alert_${hana_sid}.trc",              "log_group_name": "/sap/${hana_sid_lower}/hana/alert-trace",          "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/backup.log",                         "log_group_name": "/sap/${hana_sid_lower}/hana/backup-log-systemdb",  "log_stream_name": "{hostname}", "retention_in_days": 365}
+                          ,{"file_path": "${trace_path}/backint.log",                        "log_group_name": "/sap/${hana_sid_lower}/hana/backint-log-systemdb", "log_stream_name": "{hostname}", "retention_in_days": 365}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/backup.log",          "log_group_name": "/sap/${hana_sid_lower}/hana/backup-log-tenant",    "log_stream_name": "{hostname}", "retention_in_days": 365}
+                          ,{"file_path": "${trace_path}/DB_${hana_sid}/backint.log",         "log_group_name": "/sap/${hana_sid_lower}/hana/backint-log-tenant",   "log_stream_name": "{hostname}", "retention_in_days": 365}
+                          ,{"file_path": "${trace_path}/daemon_*.[0-9][0-9][0-9][0-9][0-9].[0-9][0-9][0-9].trc",  "log_group_name": "/sap/${hana_sid_lower}/hana/daemon-trace",         "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/compileserver_*.[0-9][0-9][0-9][0-9][0-9].[0-9][0-9][0-9].trc",  "log_group_name": "/sap/${hana_sid_lower}/hana/compileserver-trace",  "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "${trace_path}/audit/audit.csv",                    "log_group_name": "/sap/${hana_sid_lower}/hana/audit-log",            "log_stream_name": "{hostname}", "retention_in_days": 365}
+                  EOF
+                  }
+
+                  # --- HA / Pacemaker Logs ---
+                  generate_ha_logs() {
+                      local sid_lower=$1
+                      cat <<EOF
+                          ,{"file_path": "/var/log/pacemaker/pacemaker.log", "log_group_name": "/sap/${sid_lower}/ha/pacemaker", "log_stream_name": "{hostname}", ${TS_CLUSTER} "retention_in_days": 90}
+                          ,{"file_path": "/var/log/cluster/corosync.log",    "log_group_name": "/sap/${sid_lower}/ha/corosync",  "log_stream_name": "{hostname}", ${TS_CLUSTER} "retention_in_days": 90}
+                  EOF
+                  }
+
+                  # --- AWS Agent Logs ---
+                  generate_aws_logs() {
+                      local sid_lower=$1
+                      local hana_sid_lower=$2
+                      cat <<EOF
+                          ,{"file_path": "/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log", "log_group_name": "/sap/${sid_lower}/aws/cloudwatch-agent", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                  EOF
+                      # Backint agent only on HANA hosts
+                      if [ "$HAS_HANA" = true ] && [ -n "$hana_sid_lower" ]; then
+                          cat <<EOF
+                          ,{"file_path": "/hana/shared/aws-backint-agent/aws-backint-agent.log", "log_group_name": "/sap/${hana_sid_lower}/aws/backint-agent", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                  EOF
+                      fi
+                  }
+
+                  # ============================================================
+                  # Non-core workload log generators
+                  # ============================================================
+
+                  # --- SAP Cloud Connector (SCC) ---  deploy on EVERY node ({hostname});
+                  #     SCC logs are node-local (NOT a shared mount). NEVER match *.trc:
+                  #     tunnel_traffic_*.trc can grow by many GB a day and must not be ingested.
+                  generate_scc_logs() {
+                      local env=$1
+                      cat <<EOF
+                          ,{"file_path": "/opt/sap/scc/log/scc_core.trc",              "log_group_name": "/sap/scc/${env}/app/core-trace",  "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/opt/sap/scc/log/audit/*/*/audit-log_*.csv", "log_group_name": "/sap/scc/${env}/app/audit",       "log_stream_name": "{hostname}", "retention_in_days": 365}
+                          ,{"file_path": "/opt/sap/scc/log/http_access_*.log",         "log_group_name": "/sap/scc/${env}/app/http-access", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                  EOF
+                  }
+
+                  # --- HANA Data Provisioning (DP) Agent ---  deploy on EVERY node ({hostname});
+                  #     SID-based path separates environments. Explicit SID path only —
+                  #     never wildcard /usr/sap/*/dataprovagent (it can match backup or
+                  #     secondary copies of the agent installation).
+                  generate_dpagent_logs() {
+                      local dp_sid=$1
+                      local dp_sid_lower=$2
+                      cat <<EOF
+                          ,{"file_path": "/usr/sap/${dp_sid}/dataprovagent/log/framework.trc",       "log_group_name": "/sap/${dp_sid_lower}/dpagent/framework-trace", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${dp_sid}/dataprovagent/log/framework_alert.trc", "log_group_name": "/sap/${dp_sid_lower}/dpagent/framework-alert", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${dp_sid}/dataprovagent/log/framework_ext.trc",   "log_group_name": "/sap/${dp_sid_lower}/dpagent/framework-ext",   "log_stream_name": "{hostname}", "retention_in_days": 90}
+                          ,{"file_path": "/usr/sap/${dp_sid}/dataprovagent/log/commonsdaemon.log",   "log_group_name": "/sap/${dp_sid_lower}/dpagent/service-daemon", "log_stream_name": "{hostname}", "retention_in_days": 90}
+                  EOF
+                  }
+
+                  # --- Redwood RunMyJobs (RMJ) APP logs ---  SHARED EFS: deploy on ONE node only
+                  #     (RMJCollectAppLogs=true). Fixed log_stream_name 'rmj-app' (NOT {hostname})
+                  #     to avoid double-ingestion of the same EFS files from every node. The
+                  #     /RMJ/j2ee/cluster/server1/logs path is an example installation path:
+                  #     edit it to match yours. The four filenames are matched explicitly — a
+                  #     *.log glob would also sweep the dev_jco_rfc*.log JCo debug trace and
+                  #     the .gz archives.
+                  generate_rmj_app_logs() {
+                      local env=$1
+                      cat <<EOF
+                          ,{"file_path": "/RMJ/j2ee/cluster/server1/logs/scheduler.log",     "log_group_name": "/sap/rmj/${env}/app/scheduler",     "log_stream_name": "rmj-app", "retention_in_days": 90}
+                          ,{"file_path": "/RMJ/j2ee/cluster/server1/logs/tomcat.log",        "log_group_name": "/sap/rmj/${env}/app/tomcat",        "log_stream_name": "rmj-app", "retention_in_days": 90}
+                          ,{"file_path": "/RMJ/j2ee/cluster/server1/logs/norowsupdated.log", "log_group_name": "/sap/rmj/${env}/app/norowsupdated", "log_stream_name": "rmj-app", "retention_in_days": 90}
+                          ,{"file_path": "/RMJ/j2ee/cluster/server1/logs/db-init.log",       "log_group_name": "/sap/rmj/${env}/app/db-init",       "log_stream_name": "rmj-app", "retention_in_days": 90}
+                  EOF
+                  }
+
+                  # --- Redwood RunMyJobs (RMJ) CLUSTER logs ---  node-local Pacemaker/Corosync:
+                  #     deploy on BOTH nodes ({hostname}). This is where failover/fencing surfaces.
+                  generate_rmj_cluster_logs() {
+                      local env=$1
+                      cat <<EOF
+                          ,{"file_path": "/var/log/pacemaker/pacemaker.log", "log_group_name": "/sap/rmj/${env}/cluster/pacemaker", "log_stream_name": "{hostname}", ${TS_CLUSTER} "retention_in_days": 90}
+                          ,{"file_path": "/var/log/cluster/corosync.log",    "log_group_name": "/sap/rmj/${env}/cluster/corosync",  "log_stream_name": "{hostname}", ${TS_CLUSTER} "retention_in_days": 90}
+                          ,{"file_path": "/var/log/pcsd/pcsd.log",           "log_group_name": "/sap/rmj/${env}/cluster/pcsd",      "log_stream_name": "{hostname}", "retention_in_days": 90}
+                  EOF
+                  }
+
+                  # ============================================================
+                  # Step 6: Assemble the full JSON config
+                  # ============================================================
+                  echo "Generating CloudWatch Agent configuration for role: $ROLE"
+
+                  {
+                      echo '{'
+                      echo '  "agent": {'
+                      echo '    "metrics_collection_interval": 60,'
+                      echo '    "run_as_user": "root"'
+                      echo '  },'
+                      generate_metrics
+                      echo '  "logs": {'
+                      echo '    "logs_collected": {'
+                      echo '      "files": {'
+                      echo '        "collect_list": ['
+
+                      if [ "$WORKLOAD_TYPE" != "sap-abap" ]; then
+                        # ---- Non-core workload collect_list (SCC / DP Agent / RMJ) ----
+                        # OS logs first (no leading comma), then the workload-specific block.
+                        case "$WORKLOAD_TYPE" in
+                            "cloud-connector")
+                                generate_os_logs "scc/${WL_ENV}"
+                                generate_scc_logs "${WL_ENV}"
+                                generate_aws_logs "scc/${WL_ENV}" ""
+                                ;;
+                            "dp-agent")
+                                generate_os_logs "${DP_SID_LOWER}"
+                                generate_dpagent_logs "${DP_SID}" "${DP_SID_LOWER}"
+                                generate_aws_logs "${DP_SID_LOWER}" ""
+                                ;;
+                            "job-scheduler")
+                                generate_os_logs "rmj/${WL_ENV}"
+                                generate_rmj_cluster_logs "${WL_ENV}"
+                                if [ "$RMJ_APP" = "true" ]; then
+                                    generate_rmj_app_logs "${WL_ENV}"
+                                fi
+                                generate_aws_logs "rmj/${WL_ENV}" ""
+                                ;;
+                        esac
+                      else
+                      # OS logs (use HANA SID for HANA-only nodes, SAP SID otherwise)
+                      if [ "$ROLE" = "hana-cluster" ] || [ "$ROLE" = "hana-standalone" ]; then
+                          generate_os_logs "$HANA_SID_LOWER"
+                      else
+                          generate_os_logs "$SAP_SID_LOWER"
+                      fi
+
+                      # Role-specific logs
+                      case "$ROLE" in
+                          "single-host")
+                              generate_ascs_logs "$SAP_SID" "$SAP_SID_LOWER" "$ASCS_INST"
+                              generate_app_logs "$SAP_SID" "$SAP_SID_LOWER" "$APP_INST"
+                              for host in "${HANA_TRACE_HOSTS[@]}"; do
+                                  generate_hana_logs "$HANA_SID" "$HANA_SID_LOWER" "$HANA_INST" "$host"
+                              done
+                              generate_aws_logs "$SAP_SID_LOWER" "$HANA_SID_LOWER"
+                              ;;
+                          "hana-cluster")
+                              for host in "${HANA_TRACE_HOSTS[@]}"; do
+                                  generate_hana_logs "$HANA_SID" "$HANA_SID_LOWER" "$HANA_INST" "$host"
+                              done
+                              generate_ha_logs "$HANA_SID_LOWER"
+                              generate_aws_logs "$HANA_SID_LOWER" "$HANA_SID_LOWER"
+                              ;;
+                          "ascs-ers-cluster")
+                              generate_ascs_logs "$SAP_SID" "$SAP_SID_LOWER" "$ASCS_INST"
+                              generate_ers_logs "$SAP_SID" "$SAP_SID_LOWER" "$ERS_INST"
+                              generate_ha_logs "$SAP_SID_LOWER"
+                              generate_aws_logs "$SAP_SID_LOWER" ""
+                              ;;
+                          "app-server")
+                              generate_app_logs "$SAP_SID" "$SAP_SID_LOWER" "$APP_INST"
+                              generate_aws_logs "$SAP_SID_LOWER" ""
+                              ;;
+                          "hana-standalone")
+                              for host in "${HANA_TRACE_HOSTS[@]}"; do
+                                  generate_hana_logs "$HANA_SID" "$HANA_SID_LOWER" "$HANA_INST" "$host"
+                              done
+                              generate_aws_logs "$HANA_SID_LOWER" "$HANA_SID_LOWER"
+                              ;;
+                          *)
+                              generate_aws_logs "$SAP_SID_LOWER" ""
+                              ;;
+                      esac
+                      fi
+
+                      echo '        ]'
+                      echo '      }'
+                      echo '    }'
+                      echo '  }'
+                      echo '}'
+                  } > "$CW_AGENT_CONFIG"
+
+                  echo "✅ Configuration written to: $CW_AGENT_CONFIG"
+
+                  # ============================================================
+                  # Step 7: Validate and apply configuration
+                  # ============================================================
+                  echo "Validating configuration..."
+                  # 'if !' keeps this check reachable under set -e (a bare command would exit first).
+                  if ! python3 -c "import json; json.load(open('${CW_AGENT_CONFIG}'))" 2>/dev/null; then
+                      echo "❌ ERROR: Generated JSON is invalid!"
+                      echo "Restoring backup..."
+                      if [ -n "$BACKUP_FILE" ] && [ -f "$BACKUP_FILE" ]; then
+                          cp "$BACKUP_FILE" "$CW_AGENT_CONFIG"
+                      fi
+                      exit 1
+                  fi
+                  echo "✅ JSON validation passed"
+
+                  # ============================================================
+                  # Step 7b: Restart the agent whenever it exits
+                  # ============================================================
+                  # On Pacemaker ASCS/ERS nodes the agent tails files under /usr/sap/<SID>/ASCS##
+                  # and /ERS##, which are cluster-managed EFS mounts. When ASCS or ERS moves off a
+                  # node, the Filesystem resource agent sends SIGTERM to every process holding the
+                  # mount, including this agent. systemd treats SIGTERM as a clean exit, so the
+                  # vendor unit (Restart=on-failure) never brings it back and the node stops
+                  # shipping all logs until reboot.
+                  # Restart=always also recovers agent crashes (e.g. the concurrent-map-writes
+                  # panic in agent < 1.300051.0). RestartSec=30 lets the unmount finish before the
+                  # agent reopens files on the mount; 'systemctl stop' still stops it cleanly.
+                  # Installed on every role: harmless where there is no cluster.
+                  mkdir -p "$CW_AGENT_DROPIN_DIR"
+                  cat > "${CW_AGENT_DROPIN_DIR}/restart.conf" <<'DROPIN_EOF'
+                  # Managed by AILogAnalyst-DeployCWAgentConfig. See the SSM document for rationale.
+                  [Service]
+                  Restart=always
+                  RestartSec=30
+                  DROPIN_EOF
+                  systemctl daemon-reload
+                  echo "✅ systemd drop-in installed: ${CW_AGENT_DROPIN_DIR}/restart.conf"
+
+                  echo "Applying configuration..."
+                  if ! $CW_AGENT_CTL -a fetch-config -m ec2 -s -c file:${CW_AGENT_CONFIG}; then
+                      echo "❌ ERROR: Failed to apply configuration!"
+                      exit 1
+                  fi
+
+                  # ============================================================
+                  # Step 8: Verify agent is running
+                  # ============================================================
+                  sleep 5
+                  STATUS=$($CW_AGENT_CTL -a status 2>/dev/null)
+                  if echo "$STATUS" | grep -q '"status": "running"'; then
+                      echo "✅ CloudWatch Agent is running"
+                      echo "$STATUS"
+                  else
+                      echo "⚠️ CloudWatch Agent status:"
+                      echo "$STATUS"
+                  fi
+                  RESTART_POLICY=$(systemctl show amazon-cloudwatch-agent -p Restart --value 2>/dev/null)
+                  if [ "$RESTART_POLICY" = "always" ]; then
+                      echo "✅ Restart policy: always ($(systemctl show amazon-cloudwatch-agent -p RestartUSec --value))"
+                  else
+                      echo "⚠️ Restart policy is '${RESTART_POLICY}', expected 'always' - check ${CW_AGENT_DROPIN_DIR}"
+                  fi
+
+                  echo "============================================"
+                  echo "✅ AI Log Analyst CW Agent deployment complete"
+                  echo "   Workload Type: $WORKLOAD_TYPE"
+                  echo "   Config: $CW_AGENT_CONFIG"
+                  case "$WORKLOAD_TYPE" in
+                      "sap-abap")        echo "   Log groups under: /sap/${SAP_SID_LOWER}/ and /sap/${HANA_SID_LOWER}/ (Role: $ROLE)" ;;
+                      "cloud-connector") echo "   Log groups under: /sap/scc/${WL_ENV}/" ;;
+                      "dp-agent")        echo "   Log groups under: /sap/${DP_SID_LOWER}/dpagent/ and /sap/${DP_SID_LOWER}/os/" ;;
+                      "job-scheduler")   echo "   Log groups under: /sap/rmj/${WL_ENV}/  (app logs collected here: $RMJ_APP)" ;;
+                  esac
+                  echo "============================================"
+
+Outputs:
+  SSMDocumentName:
+    Description: 'Name of the SSM Document for CW Agent log config deployment'
+    Value: !Ref DeployCWAgentLogConfig

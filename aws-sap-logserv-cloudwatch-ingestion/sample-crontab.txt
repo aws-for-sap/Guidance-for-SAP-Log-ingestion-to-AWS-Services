@@ -1,0 +1,3 @@
+# To use this cronfile with the app user, run a command like this:  sudo crontab -u sap-logserv-cw-conn sample-crontab.txt
+#
+*/15 * * * * env APP_DIR=/opt/logserv-cw-connector PYTHON=/opt/logserv-cw-connector/.venv/bin/python /opt/logserv-cw-connector/run_logserv_connector_INGEST_LATEST_LOGS.sh

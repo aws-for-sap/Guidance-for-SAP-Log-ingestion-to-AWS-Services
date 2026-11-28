@@ -1,0 +1,37 @@
+#!/bin/bash
+# Usage: ai-log-analyst-run <workload-config.yaml | s3://bucket/key.yaml>
+#          [--starttime YYYY-MM-DDTHH:MM:SS --endtime YYYY-MM-DDTHH:MM:SS] [--s3region REGION]
+# By hand:   sudo -u ai-log-analyst /usr/local/bin/ai-log-analyst-run /opt/ai-log-analyst/config/<file>.yaml
+# From the app user's crontab, call it WITHOUT sudo.
+# The analyst writes its own run log to log_locations (starter config: log/ and S3 run-logs/).
+# It runs from /opt/ai-log-analyst/run, where the code also leaves a start-up copy of each
+# run log (the lines printed before the config is read). Those copies are deleted after
+# STARTUP_LOG_RETENTION_DAYS (ai-log-analyst.env, default 30).
+# The run log doesn't capture stderr (Python tracebacks, argument errors), so this wrapper
+# also appends stderr to log/ai-log-analyst-stderr.log, and one line per run with the exit
+# code to log/run-history.log.
+set -uo pipefail
+BASE=/opt/ai-log-analyst
+if [ "$#" -lt 1 ]; then
+  echo "Usage: ai-log-analyst-run <config.yaml|s3://...> [--starttime ... --endtime ...] [--s3region ...]" >&2; exit 2
+fi
+# Relative paths to existing files become absolute (the run directory is run/)
+ARGS=()
+for a in "$@"; do
+  if [ -f "$a" ]; then ARGS+=("$(realpath "$a")"); else ARGS+=("$a"); fi
+done
+# The .env file is created on the instance at install time.
+set -a
+# shellcheck source=/dev/null
+. "$BASE/ai-log-analyst.env"
+set +a
+cd "$BASE/run" || exit 1
+ERRLOG="$BASE/log/ai-log-analyst-stderr.log"
+echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) ${ARGS[*]}" >> "$ERRLOG"
+"$BASE/.venv/bin/python" -u "$BASE/app/ai-log-analyst.py" "${ARGS[@]}" 2> >(tee -a "$ERRLOG" >&2)
+RC=$?
+echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) exit=$RC ${ARGS[*]}" >> "$BASE/log/run-history.log"
+find "$BASE/run" -maxdepth 1 -type f -name 'ai_log_analyst_run_log_RUN_*.txt' \
+  -mtime +"${STARTUP_LOG_RETENTION_DAYS:-30}" -delete 2>/dev/null || true
+echo "[i] ai-log-analyst-run exit code: $RC"
+exit "$RC"

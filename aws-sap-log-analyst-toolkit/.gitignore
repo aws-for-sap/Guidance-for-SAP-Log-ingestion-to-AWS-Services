@@ -1,0 +1,16 @@
+# Python caches
+__pycache__/
+*.py[cod]
+# Editor and OS files
+.vscode/
+.DS_Store
+Thumbs.db
+# Local build scratch and backups
+*.bak
+*.tmp
+# Local run output, if a script is tried from a clone
+ai_log_analyst_*_RUN_*.txt
+ai_log_analyst_*_RUN_*.html
+# Local workload configs and list files (keep the shipped examples)
+*.list
+/config/

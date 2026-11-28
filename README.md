@@ -12,6 +12,12 @@ This repository provides guidance and a reference implementation for ingesting S
 ## Solutions
 
 - **[AWS SAP LogServ Log Forwarder](aws-sap-logserv-forwarder/README.md)** — A serverless (AWS Lambda + SAM) solution that processes SAP RISE LogServ S3 event notifications from SQS, applies filtering, and forwards qualifying log files to a destination S3 bucket. See the [solution README](aws-sap-logserv-forwarder/README.md) for architecture, parameters, and deployment steps.
+- **[AWS SAP LogServ CloudWatch Ingestion Solution](aws-sap-logserv-cloudwatch-ingestion/README.md)** — A scheduled connector on Amazon EC2 that reads SAP LogServ log files from Amazon S3 and writes them to Amazon CloudWatch Logs log groups.
+- **[AWS SAP Log Analyst Toolkit](aws-sap-log-analyst-toolkit/README.md)** — AWS Systems Manager documents that configure the Amazon CloudWatch agent on SAP Linux and Windows hosts to send SAP, database and operating system logs to CloudWatch Logs, plus a batch runner that schedules analyst runs.
+- **[AWS SAP AI Log Analyst](aws-sap-ai-log-analyst/README.md)** — Reads SAP log groups in CloudWatch Logs, analyzes them with Amazon Bedrock, and writes reports and a log data lake to Amazon S3. Runs on Amazon EC2 or Amazon Bedrock AgentCore.
+- **[AWS SAP AI Log Analyst MCP Server](aws-sap-ai-log-analyst-mcp-server/README.md)** — A read-only Model Context Protocol (MCP) server that gives an AI assistant access to the AI Log Analyst data lake in Amazon S3.
+
+Each solution folder has its own README with architecture, parameters, deployment steps and security notes. The [LICENSE](LICENSE) at the root of this repository covers every folder.
 
 ## Security
 

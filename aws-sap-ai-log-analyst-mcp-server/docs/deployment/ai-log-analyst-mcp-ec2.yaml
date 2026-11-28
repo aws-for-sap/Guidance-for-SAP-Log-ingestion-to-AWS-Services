@@ -1,0 +1,845 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AI Log Analyst MCP Server (v1.0.0) on Amazon EC2. Read-only MCP access to an AI Log Analyst data lake
+  in Amazon S3. Creates a new VPC (private subnet, NAT gateway, S3 gateway endpoint, optional interface
+  endpoints), an Amazon Linux 2023 instance (Session Manager access only, IMDSv2, no inbound ports), a
+  read-only instance role, and a systemd service that listens on the instance's loopback interface only.
+
+# =====================================================================================
+# AI Log Analyst MCP Server on Amazon EC2
+#
+# Deployment steps, parameters and operations: README.md (Deploy on Amazon EC2, Parameters, Operate)
+# Data lake in another account: README.md (Read a data lake in another account)
+#
+# What the stack does
+#   - Builds the network and the instance, and installs Python and a virtual environment.
+#   - Writes the server settings to /opt/ai-log-analyst-mcp/ai-log-analyst-mcp.env at first boot.
+#     After that the file is yours to edit.
+#   - Optionally installs the server package (AppArtifactBucket/AppArtifactKey) and starts the
+#     ai-log-analyst-mcp service. If that install fails, the deploy still succeeds. Run
+#     ai-log-analyst-mcp-install-app by hand.
+#   - Configures the instance once, at first boot. Stack updates don't reconfigure a running instance.
+#
+# Who can call the server
+#   - The service listens on 127.0.0.1 only. The security group has NO inbound rules.
+#   - Clients connect through a Session Manager port-forwarding session (AWS-StartPortForwardingSession),
+#     so only IAM principals allowed to call ssm:StartSession on this instance can reach the server.
+#
+# What the instance role may do
+#   - S3: READ ONLY. s3:ListBucket on DataLakeBucket (limited to DataLakePrefix) and s3:GetObject under
+#     DataLakePrefix. No writes.
+#   - KMS: kms:Decrypt on DataLakeKmsKeyArn, only if set.
+#   - STS: AssumeRole on DataLakeReaderRoleArn, only if set (data lake in another account).
+#   - Session Manager (AmazonSSMManagedInstanceCore), and cfn-init / cfn-signal for this stack.
+#   - S3: GetObject on AppArtifactBucket/AppArtifactKey, only if set.
+#
+# Interface endpoints (CreateInterfaceEndpoints=true): SSM, SSM Messages, EC2 Messages and STS.
+#   S3 in this Region uses the free gateway endpoint. Everything else (PyPI, a data lake bucket in
+#   another Region, CloudFormation) goes through the NAT gateway.
+#
+# Cost: NAT gateway (hourly and per GB), interface endpoints (hourly per endpoint and per GB), the EC2
+#   instance, the Elastic IP, flow-log ingestion, and S3 requests.
+# =====================================================================================
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: "Network (new VPC)" }
+        Parameters: [AvailabilityZone, VpcCidr, PublicSubnetCidr, PrivateSubnetCidr, CreateInterfaceEndpoints, EnableVpcFlowLogs, FlowLogRetentionDays]
+      - Label: { default: "EC2 instance" }
+        Parameters: [InstanceType, LatestAmiId, RootVolumeGiB, PythonVersion]
+      - Label: { default: "Data lake (read only)" }
+        Parameters: [DataLakeBucket, DataLakePrefix, DataLakeRegion, DataLakeKmsKeyArn, DataLakeReaderRoleArn]
+      - Label: { default: "Server" }
+        Parameters: [ServerPort, IndexWarmDays]
+      - Label: { default: "Server package (optional)" }
+        Parameters: [AppArtifactBucket, AppArtifactKey, AppArtifactSha256]
+
+Parameters:
+  # ---------- Network ----------
+  AvailabilityZone:
+    Type: String
+    Default: ""
+    Description: >-
+      AZ for both subnets, e.g. us-east-1a. Leave blank to use the Region's first AZ. Check that the AZ
+      offers your InstanceType and, if CreateInterfaceEndpoints is true, the interface endpoint services.
+  VpcCidr:
+    Type: String
+    Default: 10.31.0.0/16
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  PublicSubnetCidr:
+    Type: String
+    Default: 10.31.0.0/24
+    Description: Holds ONLY the NAT gateway. No instances run here.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  PrivateSubnetCidr:
+    Type: String
+    Default: 10.31.10.0/24
+    Description: The EC2 instance and the interface endpoints run here. No public IPs.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  CreateInterfaceEndpoints:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create interface VPC endpoints (private DNS) for SSM, SSM Messages, EC2 Messages and STS. Each
+      endpoint is billed hourly. Set false to send that traffic through the NAT gateway.
+  EnableVpcFlowLogs:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+  FlowLogRetentionDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
+
+  # ---------- EC2 ----------
+  InstanceType:
+    Type: String
+    Default: t3.large
+    AllowedPattern: '^[a-z][a-z0-9-]*\.[a-z0-9]+$'
+    Description: >-
+      Any EC2 instance type with at least 4 GB of memory. The default t3.large is x86_64. For a Graviton
+      (Arm) type, e.g. t4g.large, ALSO change LatestAmiId to the arm64 path.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: >-
+      Public SSM parameter for the latest AL2023 AMI. For Arm use
+      /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  RootVolumeGiB:
+    Type: Number
+    Default: 20
+    MinValue: 8
+    MaxValue: 200
+    Description: Holds the OS, the server and its local cache (tens of MB per workload).
+  PythonVersion:
+    Type: String
+    Default: "3.12"
+    AllowedValues: ["3.11", "3.12", "3.13"]
+    Description: Installed side by side with the AL2023 system python3, which is left untouched.
+
+  # ---------- Data lake ----------
+  DataLakeBucket:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: Bucket that holds the AI Log Analyst data lake (the bucket of data_lake_location).
+  DataLakePrefix:
+    Type: String
+    Default: "ai-log-analyst/"
+    AllowedPattern: '^$|^[A-Za-z0-9!_.()=+-][A-Za-z0-9!_.()=+/-]*/$'
+    Description: >-
+      Data lake prefix, ending with '/' (the path of data_lake_location without the bucket). Leave blank
+      if the data lake is at the bucket root.
+  DataLakeRegion:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z]{2}(-[a-z]+)+-\d$'
+    Description: Region of DataLakeBucket. Leave blank for this stack's Region.
+  DataLakeKmsKeyArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:aws[a-z-]*:kms:[a-z0-9-]+:\d{12}:key/[a-f0-9-]+$'
+    Description: Only if the data lake bucket uses SSE-KMS with a customer managed key. Grants kms:Decrypt on it.
+  DataLakeReaderRoleArn:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^arn:aws[a-z-]*:iam::\d{12}:role/.+$'
+    Description: >-
+      Only for a data lake in another account read through a role there. The server assumes this role
+      (see README.md, Read a data lake in another account). Leave blank when the bucket policy grants the instance role directly.
+
+  # ---------- Server ----------
+  ServerPort:
+    Type: Number
+    Default: 3077
+    MinValue: 1024
+    MaxValue: 65535
+    Description: Port of the MCP endpoint on the instance's loopback interface (http://127.0.0.1:<port>/mcp).
+  IndexWarmDays:
+    Type: Number
+    Default: 30
+    MinValue: 0
+    MaxValue: 366
+    Description: Days of recent runs indexed in the background (INDEX_WARM_DAYS). 0 turns it off.
+
+  # ---------- Package ----------
+  AppArtifactBucket:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: >-
+      Optional. Bucket that holds the server package (a .tar.gz of this repository). Leave blank to install
+      it later with ai-log-analyst-mcp-install-app.
+  AppArtifactKey:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[A-Za-z0-9!_.()=+-][A-Za-z0-9!_.()=+/-]*\.tar\.gz$'
+    Description: Optional. Key of the server package, e.g. packages/ai-log-analyst-mcp.tar.gz.
+  AppArtifactSha256:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-f0-9]{64}$'
+    Description: >-
+      Required when AppArtifactBucket and AppArtifactKey are set. SHA-256 of the server package
+      (sha256sum ai-log-analyst-mcp.tar.gz). The install refuses a package that doesn't match.
+
+Rules:
+  PackageNeedsChecksum:       # the instance installs the package as root: never without an integrity check
+    RuleCondition: !Not [!Equals [!Ref AppArtifactKey, ""]]
+    Assertions:
+      - Assert: !Not [!Equals [!Ref AppArtifactSha256, ""]]
+        AssertDescription: AppArtifactSha256 is required when AppArtifactKey is set (sha256sum ai-log-analyst-mcp.tar.gz).
+
+Conditions:
+  UseFirstAz: !Equals [!Ref AvailabilityZone, ""]
+  CreateEndpoints: !Equals [!Ref CreateInterfaceEndpoints, "true"]
+  CreateFlowLogs: !Equals [!Ref EnableVpcFlowLogs, "true"]
+  HasPrefix: !Not [!Equals [!Ref DataLakePrefix, ""]]
+  HasKmsKey: !Not [!Equals [!Ref DataLakeKmsKeyArn, ""]]
+  HasReaderRole: !Not [!Equals [!Ref DataLakeReaderRoleArn, ""]]
+  UseStackRegionForLake: !Equals [!Ref DataLakeRegion, ""]
+  HasAppArtifact: !And
+    - !Not [!Equals [!Ref AppArtifactBucket, ""]]
+    - !Not [!Equals [!Ref AppArtifactKey, ""]]
+
+Resources:
+  # =================================================================================
+  # NETWORK: new VPC, one public subnet (NAT only), one private subnet (instance)
+  # =================================================================================
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-vpc" }
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-igw" }
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PublicSubnetCidr
+      AvailabilityZone: !If [UseFirstAz, !Select [0, !GetAZs ""], !Ref AvailabilityZone]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-public" }
+
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnetCidr
+      AvailabilityZone: !If [UseFirstAz, !Select [0, !GetAZs ""], !Ref AvailabilityZone]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-private" }
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-public-rt" }
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  NatEip:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-nat-eip" }
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      AllocationId: !GetAtt NatEip.AllocationId
+      SubnetId: !Ref PublicSubnet
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-nat" }
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-private-rt" }
+
+  PrivateDefaultRoute:          # private subnet -> NAT: PyPI, CloudFormation, a data lake in another Region,
+    Type: AWS::EC2::Route       # and SSM/STS when CreateInterfaceEndpoints is false
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet
+      RouteTableId: !Ref PrivateRouteTable
+
+  # Free gateway endpoint. Same-Region S3 traffic (the data lake, the package, the AL2023 dnf repo)
+  # skips the NAT. Default (full-access) policy on purpose: a restrictive policy breaks dnf unless it
+  # allows the AL2023 repo buckets. The instance role is what limits S3 access.
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PrivateRouteTable]
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-s3-endpoint" }
+
+  # ---------- Interface endpoints (optional; CreateInterfaceEndpoints) ----------
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: CreateEndpoints
+    Properties:
+      GroupDescription: AI Log Analyst MCP interface endpoints - HTTPS from the server instance only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !Ref InstanceSecurityGroup
+          Description: HTTPS from the AI Log Analyst MCP Server instance
+      SecurityGroupEgress:          # replaces the default allow-all egress; endpoints don't initiate traffic
+        - IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+          Description: No outbound traffic
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-endpoint-sg" }
+
+  SsmEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssm"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ssm-endpoint" }
+
+  SsmMessagesEndpoint:          # Session Manager data channel, including port forwarding
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssmmessages"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ssmmessages-endpoint" }
+
+  Ec2MessagesEndpoint:          # used by SSM Agent versions older than 3.3.40.0
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ec2messages"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2messages-endpoint" }
+
+  StsEndpoint:                  # AssumeRole for a data lake in another account
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.sts"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-sts-endpoint" }
+
+  # ---------- VPC flow logs (best practice; toggle off to save cost) ----------
+  FlowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateFlowLogs
+    Metadata:
+      guard:
+        # RetentionInDays is !Ref FlowLogRetentionDays (Default 30); every AllowedValue is a valid
+        # retention period. cfn-guard does not resolve parameter references.
+        SuppressedRules:
+          - CW_LOGGROUP_RETENTION_PERIOD_CHECK
+    Properties:
+      LogGroupName: !Sub "/vpc/${AWS::StackName}/flow-logs"
+      RetentionInDays: !Ref FlowLogRetentionDays
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-logs" }
+
+  FlowLogRole:
+    Type: AWS::IAM::Role
+    Condition: CreateFlowLogs
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: vpc-flow-logs.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" }
+      Policies:
+        - PolicyName: flow-logs-to-cwl
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: !Sub "${FlowLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: "*"
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-log-role" }
+
+  VpcFlowLog:
+    Type: AWS::EC2::FlowLog
+    Condition: CreateFlowLogs
+    Properties:
+      ResourceId: !Ref Vpc
+      ResourceType: VPC
+      TrafficType: REJECT     # rejected traffic only, to keep cost low
+      LogDestinationType: cloud-watch-logs
+      LogGroupName: !Ref FlowLogGroup
+      DeliverLogsPermissionArn: !GetAtt FlowLogRole.Arn
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-log" }
+
+  # =================================================================================
+  # IAM: instance role and profile (read-only on the data lake)
+  # =================================================================================
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: AI Log Analyst MCP Server EC2 instance role (read-only data lake access)
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub "ec2.${AWS::URLSuffix}" }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"   # Session Manager only
+      Policies:
+        - PolicyName: ai-log-analyst-mcp
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # ---- S3 data lake: read only ----
+              - Sid: ListDataLake
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${DataLakeBucket}"
+                Condition:
+                  StringLike:
+                    s3:prefix: !If
+                      - HasPrefix
+                      - [!Sub "${DataLakePrefix}*"]
+                      - ["manifests/*", "analysis/*", "compressed-logs/*"]
+              - Sid: ReadDataLake
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !If
+                  - HasPrefix
+                  - [!Sub "arn:${AWS::Partition}:s3:::${DataLakeBucket}/${DataLakePrefix}*"]
+                  - - !Sub "arn:${AWS::Partition}:s3:::${DataLakeBucket}/manifests/*"
+                    - !Sub "arn:${AWS::Partition}:s3:::${DataLakeBucket}/analysis/*"
+                    - !Sub "arn:${AWS::Partition}:s3:::${DataLakeBucket}/compressed-logs/*"
+              - !If
+                - HasKmsKey
+                - Sid: DecryptDataLake       # only for S3 requests on the data lake bucket
+                  Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref DataLakeKmsKeyArn
+                  Condition:
+                    StringEquals:
+                      kms:ViaService: !Sub
+                        - "s3.${LakeRegion}.amazonaws.com"
+                        - LakeRegion: !If [UseStackRegionForLake, !Ref "AWS::Region", !Ref DataLakeRegion]
+                    StringLike:
+                      kms:EncryptionContext:aws:s3:arn: !Sub "arn:${AWS::Partition}:s3:::${DataLakeBucket}*"
+                - !Ref "AWS::NoValue"
+              - !If
+                - HasReaderRole
+                - Sid: AssumeDataLakeReaderRole
+                  Effect: Allow
+                  Action: sts:AssumeRole
+                  Resource: !Ref DataLakeReaderRoleArn
+                - !Ref "AWS::NoValue"
+              # ---- Bootstrap ----
+              - Sid: CfnInitAndSignal         # cfn-init reads metadata; cfn-signal reports the result
+                Effect: Allow
+                Action: [cloudformation:DescribeStackResource, cloudformation:SignalResource]
+                Resource: !Ref "AWS::StackId"
+              - !If
+                - HasAppArtifact
+                - Sid: AppArtifactRead
+                  Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub "arn:${AWS::Partition}:s3:::${AppArtifactBucket}/${AppArtifactKey}"
+                - !Ref "AWS::NoValue"
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-instance-role" }
+
+  InstanceProfile:            # instance profiles can't be tagged in CloudFormation
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # =================================================================================
+  # SECURITY GROUP: no inbound; HTTPS out only
+  # =================================================================================
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: AI Log Analyst MCP Server EC2 - no inbound; HTTPS egress only (endpoints, NAT, S3)
+      VpcId: !Ref Vpc
+      # No SecurityGroupIngress: the server listens on 127.0.0.1 and clients use Session Manager
+      # port forwarding, which needs no inbound ports.
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to interface endpoints, AWS APIs, AL2023 repos and PyPI via NAT or the S3 endpoint
+      # DNS (VPC resolver) and NTP (169.254.169.123) are link-local; security groups don't apply.
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2-sg" }
+
+  # Launch template: enforces IMDSv2 and sets the Name tags on the root volume and network interface.
+  InstanceLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags:
+            - { Key: Name, Value: !Sub "${AWS::StackName}-ec2-lt" }
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required            # IMDSv2 only
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+        TagSpecifications:
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub "${AWS::StackName}-root" }
+          - ResourceType: network-interface
+            Tags:
+              - { Key: Name, Value: !Sub "${AWS::StackName}-eni" }
+
+  # =================================================================================
+  # EC2 INSTANCE, configured ONCE at first boot by cfn-init (no cfn-hup auto-updates)
+  #
+  # Layout on the instance (root-owned and readable by the service group, except index_cache/, which the service user owns):
+  #   /opt/ai-log-analyst-mcp/app/                    server code (replaced on every install)
+  #   /opt/ai-log-analyst-mcp/ai-log-analyst-mcp.env  server settings (yours to edit)
+  #   /opt/ai-log-analyst-mcp/aws-config              AWS profile for a cross-account reader role (if set)
+  #   /opt/ai-log-analyst-mcp/index_cache/            local run catalog and message index (holds log data)
+  # =================================================================================
+  ServerInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: [PrivateDefaultRoute, PrivateSubnetRouteTableAssociation, S3GatewayEndpoint]  # egress must exist before boot
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT25M
+    Metadata:
+      AWS::CloudFormation::Init:
+        configSets:
+          default: [01_os, 02_python, 03_config, 04_service, 05_app, 06_verify]
+
+        01_os:
+          commands:
+            01_packages:
+              command: !Sub "dnf install -y python${PythonVersion} python${PythonVersion}-pip tar gzip"
+            02_service_user:
+              command: >-
+                id ai-log-analyst-mcp >/dev/null 2>&1 ||
+                useradd --system --home-dir /opt/ai-log-analyst-mcp --no-create-home
+                --shell /sbin/nologin ai-log-analyst-mcp
+            03_dirs:          # code, venv and settings: root-owned, readable by the service group; cache: the service user's
+              command: >-
+                install -d -o root -g ai-log-analyst-mcp -m 0750 /opt/ai-log-analyst-mcp /opt/ai-log-analyst-mcp/app &&
+                install -d -o ai-log-analyst-mcp -g ai-log-analyst-mcp -m 0700 /opt/ai-log-analyst-mcp/index_cache
+
+        02_python:
+          commands:
+            01_venv:
+              command: !Sub >-
+                test -x /opt/ai-log-analyst-mcp/.venv/bin/python ||
+                /usr/bin/python${PythonVersion} -m venv /opt/ai-log-analyst-mcp/.venv
+            02_owner:         # root-owned venv: the service user can run it but not change it
+              command: chown -R root:ai-log-analyst-mcp /opt/ai-log-analyst-mcp/.venv && chmod -R g-w,o-rwx /opt/ai-log-analyst-mcp/.venv
+
+        03_config:
+          files:
+            /opt/ai-log-analyst-mcp/ai-log-analyst-mcp.env:
+              mode: "000640"
+              owner: root
+              group: ai-log-analyst-mcp
+              content: !Sub
+                - |
+                  # Written once at first boot by CloudFormation stack ${AWS::StackName}. Yours to edit.
+                  # Read by the ai-log-analyst-mcp service. After a change: sudo systemctl restart ai-log-analyst-mcp
+                  # Every setting: README.md, Configure the server
+                  DATALAKE_BUCKET=${DataLakeBucket}
+                  DATALAKE_PREFIX=${DataLakePrefix}
+                  DATALAKE_REGION=${LakeRegion}
+                  AWS_DEFAULT_REGION=${AWS::Region}
+                  AWS_STS_REGIONAL_ENDPOINTS=regional
+                  INDEX_DIR=/opt/ai-log-analyst-mcp/index_cache
+                  INDEX_WARM_DAYS=${IndexWarmDays}
+                  MCP_TRANSPORT=streamable-http
+                  MCP_HOST=127.0.0.1
+                  MCP_PORT=${ServerPort}
+                  ${ProfileLine}
+                - LakeRegion: !If [UseStackRegionForLake, !Ref "AWS::Region", !Ref DataLakeRegion]
+                  ProfileLine: !If
+                    - HasReaderRole
+                    - "AWS_CONFIG_FILE=/opt/ai-log-analyst-mcp/aws-config\nAWS_PROFILE=datalake-reader"
+                    - "# AWS_PROFILE: not set. The server uses the instance role."
+            /opt/ai-log-analyst-mcp/aws-config:
+              mode: "000640"
+              owner: root
+              group: ai-log-analyst-mcp
+              content: !Sub
+                - |
+                  # Written once at first boot by CloudFormation stack ${AWS::StackName}.
+                  # Used only when ai-log-analyst-mcp.env sets AWS_CONFIG_FILE and AWS_PROFILE.
+                  [profile datalake-reader]
+                  ${RoleLine}
+                  credential_source = Ec2InstanceMetadata
+                  region = ${AWS::Region}
+                - RoleLine: !If [HasReaderRole, !Sub "role_arn = ${DataLakeReaderRoleArn}", "# role_arn = arn:aws:iam::111122223333:role/ai-log-analyst-mcp-datalake-reader"]
+
+        04_service:
+          files:
+            /etc/systemd/system/ai-log-analyst-mcp.service:
+              mode: "000644"
+              owner: root
+              group: root
+              content: |
+                [Unit]
+                Description=AI Log Analyst MCP Server (loopback only; reach it with Session Manager port forwarding)
+                After=network-online.target
+                Wants=network-online.target
+                ConditionPathExists=/opt/ai-log-analyst-mcp/app/server.py
+
+                [Service]
+                Type=simple
+                User=ai-log-analyst-mcp
+                Group=ai-log-analyst-mcp
+                WorkingDirectory=/opt/ai-log-analyst-mcp/app
+                EnvironmentFile=/opt/ai-log-analyst-mcp/ai-log-analyst-mcp.env
+                # The host is fixed to loopback here; the server also refuses any non-loopback host.
+                ExecStart=/bin/sh -c 'exec /opt/ai-log-analyst-mcp/.venv/bin/python /opt/ai-log-analyst-mcp/app/server.py --transport streamable-http --host 127.0.0.1 --port "$MCP_PORT"'
+                Restart=on-failure
+                RestartSec=5
+                # Hardening
+                UMask=0077
+                NoNewPrivileges=true
+                PrivateTmp=true
+                PrivateDevices=true
+                ProtectSystem=strict
+                ProtectHome=true
+                ReadWritePaths=/opt/ai-log-analyst-mcp/index_cache
+                ProtectKernelTunables=true
+                ProtectKernelModules=true
+                ProtectKernelLogs=true
+                ProtectControlGroups=true
+                ProtectClock=true
+                ProtectHostname=true
+                RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+                RestrictNamespaces=true
+                RestrictRealtime=true
+                RestrictSUIDSGID=true
+                LockPersonality=true
+                CapabilityBoundingSet=
+                SystemCallArchitectures=native
+                SystemCallFilter=@system-service
+                # Resource limits, so a very large request can't starve the SSM agent and the OS
+                MemoryMax=75%
+                TasksMax=256
+
+                [Install]
+                WantedBy=multi-user.target
+            /usr/local/sbin/ai-log-analyst-mcp-install-app:
+              mode: "000750"
+              owner: root
+              group: root
+              content: |
+                #!/bin/bash
+                # Usage: ai-log-analyst-mcp-install-app <bucket> <key-of-ai-log-analyst-mcp.tar.gz> <sha256>
+                # The SHA-256 is required. To install an unverified package on purpose: ALLOW_UNVERIFIED_PACKAGE=1.
+                # Re-runnable. Replaces /opt/ai-log-analyst-mcp/app (the previous copy is kept as app.old),
+                # installs the pinned requirements (wheels only), and (re)starts the ai-log-analyst-mcp service.
+                # Never touches ai-log-analyst-mcp.env or the index cache.
+                set -euo pipefail
+                BUCKET="$1"; KEY="$2"; SHA="${3:-}"
+                BASE=/opt/ai-log-analyst-mcp; APP="$BASE/app"; SVC=ai-log-analyst-mcp
+                TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+                aws s3 cp "s3://${BUCKET}/${KEY}" "${TMP}/pkg.tar.gz" --only-show-errors
+                if [ -n "$SHA" ]; then
+                  echo "${SHA}  ${TMP}/pkg.tar.gz" | sha256sum -c --quiet - || { echo "ERROR: package SHA-256 mismatch" >&2; exit 1; }
+                elif [ "${ALLOW_UNVERIFIED_PACKAGE:-0}" = "1" ]; then
+                  echo "WARNING: no SHA-256 given; installing an unverified package (ALLOW_UNVERIFIED_PACKAGE=1)" >&2
+                else
+                  echo "ERROR: no SHA-256 given; refusing an unverified package. Pass the sha256sum of the package" >&2; exit 1
+                fi
+                mkdir -p "${TMP}/x"
+                tar -xzf "${TMP}/pkg.tar.gz" -C "${TMP}/x" --no-same-owner --no-same-permissions
+                if [ -n "$(find "${TMP}/x" -type l -print -quit)" ]; then
+                  echo "ERROR: the package contains symbolic links; refusing it" >&2; exit 1
+                fi
+                # Package root = the folder that holds server.py (works with or without a top folder)
+                FOUND=$(find "${TMP}/x" -maxdepth 3 -name server.py -path '*/server.py' -print -quit)
+                if [ -z "$FOUND" ]; then echo "ERROR: server.py not found in the package" >&2; exit 1; fi
+                ROOT=$(dirname "$FOUND")
+                for f in requirements.txt config.py tools/catalog.py; do
+                  [ -f "$ROOT/$f" ] || { echo "ERROR: $f not found next to server.py" >&2; exit 1; }
+                done
+                # requirements.txt may only name pinned packages: no options (--index-url, -e, -r ...) or URLs.
+                if grep -vE '^[[:space:]]*(#.*)?$' "$ROOT/requirements.txt" | grep -vqE '^[A-Za-z0-9._-]+(\[[A-Za-z0-9,._-]+\])?==[A-Za-z0-9.+!-]+[[:space:]]*(#.*)?$'; then
+                  echo "ERROR: requirements.txt has lines other than pinned packages; refusing it" >&2; exit 1
+                fi
+                # Wheels only: no package build scripts run as root.
+                "$BASE/.venv/bin/python" -m pip install --quiet --only-binary=:all: -r "$ROOT/requirements.txt"
+                NEW="$BASE/app.new"; rm -rf "$NEW"; install -d -m 0750 "$NEW"
+                # Code only: never copy a .env from the package (settings live in ai-log-analyst-mcp.env)
+                (cd "$ROOT" && tar -cf - --exclude='.env' --exclude='.venv' --exclude='index_cache*' \
+                  --exclude='.git' --exclude='__pycache__' .) | tar -xf - -C "$NEW"
+                rm -rf "$BASE/app.old"
+                if [ -d "$APP" ]; then mv "$APP" "$BASE/app.old"; fi
+                mv "$NEW" "$APP"
+                # Code and venv stay root-owned (readable by the service group); only the cache is the service user's.
+                chown -R root:"$SVC" "$APP" "$BASE/.venv"
+                chmod -R g-w,o-rwx "$APP" "$BASE/.venv"
+                chown -R "$SVC:$SVC" "$BASE/index_cache"
+                systemctl daemon-reload
+                systemctl enable "$SVC" >/dev/null 2>&1
+                systemctl restart "$SVC"
+                VER=$(grep -m1 '^SERVER_VERSION' "$APP/server.py" || echo 'SERVER_VERSION = unknown')
+                echo "Installed s3://${BUCKET}/${KEY} into ${APP}: ${VER}"
+                echo "Service: $(systemctl is-active "$SVC")"
+          commands:
+            01_daemon_reload:
+              command: systemctl daemon-reload
+
+        05_app:
+          commands:
+            01_install:     # best-effort: a failure here does NOT fail the stack (see /var/log/cfn-init-cmd.log)
+              ignoreErrors: true
+              command: !If
+                - HasAppArtifact
+                - !Sub "/usr/local/sbin/ai-log-analyst-mcp-install-app '${AppArtifactBucket}' '${AppArtifactKey}' '${AppArtifactSha256}'"
+                - "echo 'AppArtifactBucket/Key not set - server code not installed; run ai-log-analyst-mcp-install-app later.'"
+
+        06_verify:      # environment checks only
+          commands:
+            01_python:
+              command: >-
+                /opt/ai-log-analyst-mcp/.venv/bin/python -c
+                "import sys; assert sys.version_info >= (3, 10), sys.version; print(sys.version.split()[0])"
+
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref InstanceLaunchTemplate
+        Version: !GetAtt InstanceLaunchTemplate.LatestVersionNumber
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PrivateSubnet
+      SecurityGroupIds: [!Ref InstanceSecurityGroup]
+      IamInstanceProfile: !Ref InstanceProfile
+      Monitoring: false
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda          # AL2023 root device
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref RootVolumeGiB
+            Encrypted: true              # the index cache holds samples of log lines
+            DeleteOnTermination: true
+      # No KeyName: SSH is not used. Access is Session Manager only.
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Bootstrap only: all configuration lives in the cfn-init metadata above.
+          dnf install -y aws-cfn-bootstrap
+          /opt/aws/bin/cfn-init -v --stack ${AWS::StackName} --resource ServerInstance --configsets default --region ${AWS::Region}
+          /opt/aws/bin/cfn-signal -e $? --stack ${AWS::StackName} --resource ServerInstance --region ${AWS::Region}
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2" }
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  PrivateSubnetId:
+    Value: !Ref PrivateSubnet
+  InstanceId:
+    Value: !Ref ServerInstance
+  InstanceRoleArn:
+    Description: Allow this role in the data lake bucket policy (or a reader role's trust policy) for a data lake in another account
+    Value: !GetAtt InstanceRole.Arn
+  SsmStartSession:
+    Description: Shell access (no SSH)
+    Value: !Sub "aws ssm start-session --target ${ServerInstance} --region ${AWS::Region}"
+  PortForwardCommand:
+    Description: Run on your workstation and leave it running, then point MCP clients at McpEndpointOnWorkstation
+    Value: !Sub >-
+      aws ssm start-session --target ${ServerInstance} --region ${AWS::Region}
+      --document-name AWS-StartPortForwardingSession
+      --parameters '{"portNumber":["${ServerPort}"],"localPortNumber":["${ServerPort}"]}'
+  McpEndpointOnWorkstation:
+    Value: !Sub "http://127.0.0.1:${ServerPort}/mcp"
+  InstallOrUpgradeAppCommand:
+    Description: Run on the instance to install or upgrade the server, after uploading the package to S3
+    Value: "sudo /usr/local/sbin/ai-log-analyst-mcp-install-app <bucket> <key-of-ai-log-analyst-mcp.tar.gz> <sha256>"
+  ServiceStatusCommand:
+    Value: "sudo systemctl status ai-log-analyst-mcp --no-pager; sudo journalctl -u ai-log-analyst-mcp -n 50 --no-pager"
+  SettingsFileOnInstance:
+    Value: /opt/ai-log-analyst-mcp/ai-log-analyst-mcp.env
+  BootstrapLogOnInstance:
+    Description: Instance setup logs, if the stack fails waiting for the instance
+    Value: /var/log/cfn-init.log and /var/log/cfn-init-cmd.log

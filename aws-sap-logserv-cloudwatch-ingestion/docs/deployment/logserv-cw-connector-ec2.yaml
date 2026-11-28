@@ -1,0 +1,782 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  logserv-cw-connector on Amazon EC2. Reads SAP LogServ log files from Amazon S3 and writes them to
+  Amazon CloudWatch Logs. Creates a new VPC (private subnet, NAT gateway, S3 gateway endpoint), an
+  Amazon Linux 2023 instance (Session Manager access only, IMDSv2), an S3 workspace bucket, and a
+  least-privilege instance role.
+
+# =====================================================================================
+# logserv-cw-connector on Amazon EC2
+#
+# Deployment steps, parameters and cross-account setup: README.md in the repository root.
+#
+# What the stack does
+#   - Builds the network and the instance, and installs Python, the cron service and the
+#     connector's dependencies.
+#   - Writes a starter config file to /opt/logserv-cw-connector/logserv_config.yaml at first
+#     boot. After that the file is yours to edit.
+#   - Optionally installs the connector package (AppArtifactBucket/AppArtifactKey). If that
+#     install fails, the deploy still succeeds. Run logserv-install-app by hand.
+#   - Doesn't run the connector or create cron jobs.
+#   - Configures the instance once, at first boot. Stack updates don't reconfigure a running
+#     instance.
+#
+# Log groups: the instance role may write only log groups under /sap-logserv/.
+#
+# Retained resources: the workspace bucket <account-id>-logserv-cw-connector-workspace is kept
+#   when you delete the stack. Log groups created by the connector are also kept.
+#
+# Cost: NAT gateway (hourly and per GB), the EC2 instance, the Elastic IP, and flow-log ingestion.
+# =====================================================================================
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: "Network (new VPC)" }
+        Parameters: [AvailabilityZone, VpcCidr, PublicSubnetCidr, PrivateSubnetCidr, EnableVpcFlowLogs, FlowLogRetentionDays]
+      - Label: { default: "EC2 instance" }
+        Parameters: [InstanceType, LatestAmiId, RootVolumeGiB, PythonVersion]
+      - Label: { default: "Connector - source logs" }
+        Parameters: [SourceBucketName, SourcePrefix, SourceRegion, SourceDefaultHost]
+      - Label: { default: "Connector - workspace and CloudWatch" }
+        Parameters: [ExistingWorkspaceBucketName, WorkspacePrefix, AccessLogBucketName, CwRetentionDays, CwRetentionMode]
+      - Label: { default: "Connector - app code" }
+        Parameters: [AppArtifactBucket, AppArtifactKey]
+      - Label: { default: "Connector - cross-account access (optional)" }
+        Parameters: [CrossAccountRoleArns]
+
+Parameters:
+  # ---------- Network ----------
+  AvailabilityZone:
+    Type: String
+    Default: ""
+    Description: >-
+      AZ for both subnets, e.g. us-east-1a. Leave blank to use the region's first AZ.
+      Check that the AZ offers your InstanceType.
+  VpcCidr:
+    Type: String
+    Default: 10.20.0.0/16
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  PublicSubnetCidr:
+    Type: String
+    Default: 10.20.0.0/24
+    Description: Holds ONLY the NAT gateway. No instances run here.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  PrivateSubnetCidr:
+    Type: String
+    Default: 10.20.10.0/24
+    Description: The EC2 instance runs here. No public IPs.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  EnableVpcFlowLogs:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+  FlowLogRetentionDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
+
+  # ---------- EC2 ----------
+  InstanceType:
+    Type: String
+    Default: m8i.large
+    AllowedPattern: '^[a-z][a-z0-9-]*\.[a-z0-9]+$'
+    Description: >-
+      Any EC2 instance type. The default m8i.large is x86_64. For a Graviton (Arm) type,
+      e.g. t4g.large or m8g.large, ALSO change LatestAmiId to the arm64 path.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: >-
+      Public SSM parameter for the latest AL2023 AMI. For Arm use
+      /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  RootVolumeGiB:
+    Type: Number
+    Default: 20
+    MinValue: 8
+    MaxValue: 200
+  PythonVersion:
+    Type: String
+    Default: "3.12"
+    AllowedValues: ["3.11", "3.12", "3.13"]
+    Description: Installed side by side with the AL2023 system python3 (3.9), which is left untouched.
+
+  # ---------- Connector: source ----------
+  SourceBucketName:
+    Type: String
+    AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: >-
+      Existing S3 bucket that holds the LogServ log files. For a bucket in another account,
+      also see CrossAccountRoleArns.
+  SourcePrefix:
+    Type: String
+    Default: logserv
+    AllowedPattern: '^[A-Za-z0-9!_.*()/-]+$'
+    Description: Key prefix inside the source bucket. No leading or trailing slash.
+  SourceRegion:
+    Type: String
+    Default: ""
+    Description: Source bucket region. Leave blank to use this stack's region.
+  SourceDefaultHost:
+    Type: String
+    Default: ""
+    Description: Optional. Log stream name for CSV records (default_host in the config).
+
+  # ---------- Connector: workspace + CloudWatch ----------
+  ExistingWorkspaceBucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: >-
+      Leave blank to CREATE the workspace bucket <account-id>-logserv-cw-connector-workspace.
+      Set to an existing bucket name (e.g. one retained from a deleted stack) to REUSE it:
+      the stack then does not create, tag, add a policy to, or delete that bucket.
+      Keep the same WorkspacePrefix to pick up the old cursors and run logs.
+  WorkspacePrefix:
+    Type: String
+    Default: logserv-cw-connector
+    AllowedPattern: '^[A-Za-z0-9_.-]+$'
+    Description: >-
+      Prefix in the workspace bucket for the connector's cursor, lock, run logs and app package.
+      Keep the same value when you reuse a workspace bucket.
+  AccessLogBucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: >-
+      Optional. Existing S3 bucket for server access logs of the workspace bucket. Leave blank to
+      turn access logging off. The target bucket must allow logging.s3.amazonaws.com to write
+      (see the deployment guide). Applies only when the stack creates the workspace bucket.
+  CwRetentionDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653]
+    Description: Retention in days for the connector's /sap-logserv/ log groups. 0 means never expire.
+  CwRetentionMode:
+    Type: String
+    Default: enforce
+    AllowedValues: [enforce, respect]
+
+  # ---------- Connector: app code ----------
+  AppArtifactBucket:
+    Type: String
+    Default: ""
+    Description: >-
+      Bucket holding the connector .tar.gz (same account). Leave blank to build a
+      base box only; install later with /usr/local/sbin/logserv-install-app.
+  AppArtifactKey:
+    Type: String
+    Default: ""
+    Description: Object key of the connector .tar.gz.
+
+  # ---------- Connector: cross-account access ----------
+  CrossAccountRoleArns:
+    Type: CommaDelimitedList
+    Default: ""
+    AllowedPattern: '^$|^arn:aws[a-z-]*:iam::\d{12}:role/[A-Za-z0-9+=,.@_/-]+$'
+    Description: >-
+      Optional. Comma-separated IAM role ARNs in other accounts that the instance role may assume,
+      e.g. arn:aws:iam::111122223333:role/logserv-s3-reader. Leave blank for a single-account setup.
+
+Conditions:
+  UseFirstAz: !Equals [!Ref AvailabilityZone, ""]
+  UseStackRegionForSource: !Equals [!Ref SourceRegion, ""]
+  HasDefaultHost: !Not [!Equals [!Ref SourceDefaultHost, ""]]
+  HasAppArtifact: !And
+    - !Not [!Equals [!Ref AppArtifactBucket, ""]]
+    - !Not [!Equals [!Ref AppArtifactKey, ""]]
+  CreateFlowLogs: !Equals [!Ref EnableVpcFlowLogs, "true"]
+  CreateWorkspaceBucket: !Equals [!Ref ExistingWorkspaceBucketName, ""]
+  HasCrossAccountRoles: !Not [!Equals [!Join ["", !Ref CrossAccountRoleArns], ""]]
+  HasAccessLogBucket: !Not [!Equals [!Ref AccessLogBucketName, ""]]
+
+Resources:
+  # =================================================================================
+  # NETWORK: VPC, public subnet (NAT only), private subnet (EC2), IGW, NAT, routes
+  # =================================================================================
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true        # required for SSM and S3 endpoint DNS
+      EnableDnsHostnames: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-vpc" }
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-igw" }
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PublicSubnetCidr
+      AvailabilityZone: !If [UseFirstAz, !Select [0, !GetAZs ""], !Ref AvailabilityZone]
+      MapPublicIpOnLaunch: false    # the NAT uses an EIP; nothing else should get a public IP
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-public-nat" }
+
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnetCidr
+      AvailabilityZone: !If [UseFirstAz, !Select [0, !GetAZs ""], !Ref AvailabilityZone]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-private" }
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-public-rt" }
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  NatEip:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-nat-eip" }
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      AllocationId: !GetAtt NatEip.AllocationId
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-nat" }
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-private-rt" }
+
+  PrivateDefaultRoute:          # private subnet -> NAT: PyPI, dnf, CloudWatch Logs, SSM, CFN, STS
+    Type: AWS::EC2::Route
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet
+      RouteTableId: !Ref PrivateRouteTable
+
+  # Free gateway endpoint. Same-region S3 traffic (source, workspace, AL2023 dnf repo)
+  # skips the NAT, which cuts NAT data charges. Default (full-access) policy on purpose:
+  # a restrictive policy breaks dnf unless it allows al2023-repos-<region>-de612dc2.
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PrivateRouteTable]
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-s3-endpoint" }
+
+  # ---------- VPC flow logs (best practice; toggle off to save cost) ----------
+  FlowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateFlowLogs
+    Metadata:
+      # False positive: RetentionInDays is !Ref FlowLogRetentionDays, whose AllowedValues are all valid.
+      guard:
+        SuppressedRules:
+          - CW_LOGGROUP_RETENTION_PERIOD_CHECK
+    Properties:
+      LogGroupName: !Sub "/vpc/${AWS::StackName}/flow-logs"
+      RetentionInDays: !Ref FlowLogRetentionDays
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-logs" }
+
+  FlowLogRole:
+    Type: AWS::IAM::Role
+    Condition: CreateFlowLogs
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: vpc-flow-logs.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" }
+      Policies:
+        - PolicyName: flow-logs-to-cwl
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: !Sub "${FlowLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: "*"
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-log-role" }
+
+  VpcFlowLog:
+    Type: AWS::EC2::FlowLog
+    Condition: CreateFlowLogs
+    Properties:
+      ResourceId: !Ref Vpc
+      ResourceType: VPC
+      TrafficType: REJECT     # rejected traffic only, to keep cost low
+      LogDestinationType: cloud-watch-logs
+      LogGroupName: !Ref FlowLogGroup
+      DeliverLogsPermissionArn: !GetAtt FlowLogRole.Arn
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-log" }
+
+  # =================================================================================
+  # S3 WORKSPACE BUCKET (cursors, locks, run logs)
+  # =================================================================================
+  WorkspaceBucket:
+    Type: AWS::S3::Bucket
+    Condition: CreateWorkspaceBucket        # skipped when ExistingWorkspaceBucketName is set
+    # RetainExceptOnCreate: if the stack's FIRST create rolls back, the (empty) bucket is deleted,
+    # so a re-run doesn't fail on "already exists". On a normal stack delete the bucket is KEPT.
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Metadata:
+      # False positive:
+      # S3_BUCKET_NO_PUBLIC_RW_ACL - ACLs are disabled (BucketOwnerEnforced) and all four public access blocks are on.
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_NO_PUBLIC_RW_ACL
+    Properties:
+      BucketName: !Sub "${AWS::AccountId}-logserv-cw-connector-workspace"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      # Versioning keeps a history of the cursor, lock and app package objects.
+      # Noncurrent versions expire after 30 days. Run logs (<WorkspacePrefix>/run-logs/) expire after 90 days.
+      VersioningConfiguration:
+        Status: Enabled
+      LoggingConfiguration: !If
+        - HasAccessLogBucket
+        - DestinationBucketName: !Ref AccessLogBucketName
+          LogFilePrefix: !Sub "${AWS::AccountId}-logserv-cw-connector-workspace/"
+        - !Ref "AWS::NoValue"
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-mpu
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+          - Id: expire-noncurrent-versions-30d
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            ExpiredObjectDeleteMarker: true
+          - Id: expire-run-logs-90d
+            Status: Enabled
+            Prefix: !Sub "${WorkspacePrefix}/run-logs/"
+            ExpirationInDays: 90            
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::AccountId}-logserv-cw-connector-workspace" }
+
+  WorkspaceBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: CreateWorkspaceBucket        # never overwrite the policy on a bucket this stack doesn't own
+    Metadata:
+      # False positive:
+      # S3_BUCKET_SSL_REQUESTS_ONLY - DenyInsecureTransport denies requests where aws:SecureTransport is false,
+      #   and DenyOutdatedTLS denies TLS below 1.2. The rule matches only one literal statement form.
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_SSL_REQUESTS_ONLY
+    Properties:
+      Bucket: !Ref WorkspaceBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt WorkspaceBucket.Arn
+              - !Sub "${WorkspaceBucket.Arn}/*"
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+          - Sid: DenyOutdatedTLS
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt WorkspaceBucket.Arn
+              - !Sub "${WorkspaceBucket.Arn}/*"
+            Condition:
+              NumericLessThan: { "s3:TlsVersion": "1.2" }
+
+  # =================================================================================
+  # IAM: instance role and profile (same account, least privilege)
+  # =================================================================================
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: logserv-cw-connector EC2 instance role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub "ec2.${AWS::URLSuffix}" }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"   # Session Manager only
+      Policies:
+        - PolicyName: logserv-cw-connector
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: SourceList
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${SourceBucketName}"
+              - Sid: SourceRead
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${SourceBucketName}/${SourcePrefix}/*"
+              - Sid: WorkspaceList
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}"
+                  - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+              - Sid: WorkspaceRead           # cursor, lock, run logs and the app package (read only)
+                Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/${WorkspacePrefix}/*"
+                  - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+              - Sid: WorkspaceStateWrite     # cursor and lock (conditional writes) plus run logs; no write on app/
+                Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject]
+                Resource:
+                  - !Sub
+                    - "arn:${AWS::Partition}:s3:::${Bucket}/${WorkspacePrefix}/cursors/*"
+                    - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+                  - !Sub
+                    - "arn:${AWS::Partition}:s3:::${Bucket}/${WorkspacePrefix}/locks/*"
+                    - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+                  - !Sub
+                    - "arn:${AWS::Partition}:s3:::${Bucket}/${WorkspacePrefix}/run-logs/*"
+                    - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+              - Sid: CloudWatchLogsWriteSap
+                Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:PutRetentionPolicy
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/sap-logserv/*"
+                  - !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/sap-logserv/*:log-stream:*"
+              - Sid: CloudWatchLogsDescribe  # the connector lists existing /sap-logserv/ groups at startup
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:*"
+              - Sid: CfnInitAndSignal        # cfn-init reads metadata; cfn-signal reports the result
+                Effect: Allow
+                Action: [cloudformation:DescribeStackResource, cloudformation:SignalResource]
+                Resource: !Ref "AWS::StackId"
+              - !If
+                - HasAppArtifact
+                - Sid: AppArtifactRead
+                  Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub "arn:${AWS::Partition}:s3:::${AppArtifactBucket}/${AppArtifactKey}"
+                - !Ref "AWS::NoValue"
+              - !If
+                - HasCrossAccountRoles
+                - Sid: CrossAccountAssumeRole
+                  Effect: Allow
+                  Action: sts:AssumeRole
+                  Resource: !Ref CrossAccountRoleArns
+                - !Ref "AWS::NoValue"
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-instance-role" }
+
+  InstanceProfile:            # instance profiles can't be tagged in CloudFormation
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # =================================================================================
+  # SECURITY GROUP: no inbound; HTTPS out only
+  # =================================================================================
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: logserv-cw-connector EC2 - no inbound; HTTPS egress only (SSM, S3, CW Logs, CFN, PyPI, dnf)
+      VpcId: !Ref Vpc
+      # No SecurityGroupIngress: SSM Session Manager needs no inbound ports.
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to AWS APIs, AL2023 repos, and PyPI via NAT or the S3 endpoint
+      # DNS (VPC resolver) and NTP (169.254.169.123) are link-local; security groups don't apply.
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2-sg" }
+
+  # Launch template: enforces IMDSv2 (AWS::EC2::Instance has no MetadataOptions) and sets the
+  # Name tags on the resources created at launch (root volume + primary network interface).
+  InstanceLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      TagSpecifications:                  # tags the launch template itself
+        - ResourceType: launch-template
+          Tags:
+            - { Key: Name, Value: !Sub "${AWS::StackName}-ec2-lt" }
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required            # IMDSv2 only
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+        TagSpecifications:
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub "${AWS::StackName}-root" }
+          - ResourceType: network-interface
+            Tags:
+              - { Key: Name, Value: !Sub "${AWS::StackName}-eni" }
+
+  # =================================================================================
+  # EC2 INSTANCE, configured ONCE at first boot by cfn-init (no cfn-hup auto-updates)
+  # =================================================================================
+  ConnectorInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: [PrivateDefaultRoute, PrivateSubnetRouteTableAssociation, S3GatewayEndpoint]  # egress must exist before boot
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT25M
+    Metadata:
+      AWS::CloudFormation::Init:
+        configSets:
+          default: [01_os, 02_python, 03_app, 04_config, 05_cron, 06_verify]
+
+        01_os:
+          commands:
+            01_packages:
+              command: !Sub "dnf install -y cronie python${PythonVersion} python${PythonVersion}-pip tar gzip"
+            02_service_user:
+              command: >-
+                id sap-logserv-cw-conn >/dev/null 2>&1 ||
+                useradd --system --home-dir /opt/logserv-cw-connector --no-create-home
+                --shell /sbin/nologin sap-logserv-cw-conn
+            03_dirs:
+              command: >-
+                install -d -o sap-logserv-cw-conn -g sap-logserv-cw-conn -m 0750 /opt/logserv-cw-connector &&
+                install -d -o sap-logserv-cw-conn -g sap-logserv-cw-conn -m 0750 /opt/logserv-cw-connector/log
+
+        02_python:
+          commands:
+            01_venv:
+              command: !Sub >-
+                test -x /opt/logserv-cw-connector/.venv/bin/python ||
+                /usr/bin/python${PythonVersion} -m venv /opt/logserv-cw-connector/.venv
+            02_base_deps:     # pip needs PyPI through the NAT gateway; versions match requirements.txt
+              command: >-
+                /opt/logserv-cw-connector/.venv/bin/python -m pip install --quiet 'boto3==1.44.3' 'PyYAML==6.0.3'
+            03_owner:
+              command: chown -R sap-logserv-cw-conn:sap-logserv-cw-conn /opt/logserv-cw-connector/.venv
+
+        03_app:
+          files:
+            /usr/local/sbin/logserv-install-app:
+              mode: "000750"
+              owner: root
+              group: root
+              content: |
+                #!/bin/bash
+                # Usage: logserv-install-app <bucket> <key-of-connector.tar.gz> [<sha256-of-package>]
+                # Re-runnable. Never overwrites logserv_config.yaml (that file is yours to edit).
+                # Pass the SHA-256 that you recorded when you built the package; the install stops on a mismatch.
+                set -euo pipefail
+                BUCKET="$1"; KEY="$2"; SHA256="${3:-}"; APP_DIR=/opt/logserv-cw-connector
+                TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+                aws s3 cp "s3://${BUCKET}/${KEY}" "${TMP}/app.tar.gz" --only-show-errors
+                if [ -n "${SHA256}" ]; then
+                  echo "${SHA256}  ${TMP}/app.tar.gz" | sha256sum -c --quiet - || { echo "SHA-256 mismatch: not installing" >&2; exit 1; }
+                else
+                  echo "WARNING: no SHA-256 given; package integrity not verified" >&2
+                fi
+                tar -xzf "${TMP}/app.tar.gz" -C "${APP_DIR}" --no-same-owner \
+                    --exclude='logserv_config.yaml' --exclude='./log' --exclude='./.venv'
+                chmod 0755 "${APP_DIR}"/run_logserv_connector_*.sh
+                "${APP_DIR}/.venv/bin/python" -m pip install --quiet -r "${APP_DIR}/requirements.txt"
+                chown -R sap-logserv-cw-conn:sap-logserv-cw-conn "${APP_DIR}"
+                echo "Installed s3://${BUCKET}/${KEY} into ${APP_DIR}"
+          commands:
+            01_install:     # best-effort: a failure here does NOT fail the stack (see /var/log/cfn-init-cmd.log)
+              ignoreErrors: true
+              command: !If
+                - HasAppArtifact
+                - !Sub "/usr/local/sbin/logserv-install-app '${AppArtifactBucket}' '${AppArtifactKey}'"
+                - "echo 'AppArtifactBucket/Key not set - base box only; run logserv-install-app later.'"
+
+        04_config:
+          files:
+            /opt/logserv-cw-connector/logserv_config.yaml:
+              mode: "000640"
+              owner: sap-logserv-cw-conn
+              group: sap-logserv-cw-conn
+              content: !Sub
+                - |
+                  # Starter config written once at first boot by CloudFormation stack ${AWS::StackName}.
+                  # This file is yours to edit. The stack does not update it after first boot.
+                  # WARNING: re-running cfn-init by hand (the stack's ReapplyConfigCommand output)
+                  # rewrites this file from the template. Back it up first.
+                  workspace:
+                    bucket: "${WsBucket}"
+                    prefix: "${WorkspacePrefix}"
+                    region: "${AWS::Region}"
+
+                  cloudwatch:
+                    region: "${AWS::Region}"
+                    retention_days: ${CwRetentionDays}
+                    retention_mode: "${CwRetentionMode}"
+
+                  rules_file: "logserv_cw_connector_log_group_naming_rules.yaml"
+
+                  source:
+                    bucket: "${SourceBucketName}"
+                    prefix: "${SourcePrefix}"
+                    region: "${SrcRegion}"
+                  ${DefaultHostLine}
+                - WsBucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+                  SrcRegion: !If [UseStackRegionForSource, !Ref "AWS::Region", !Ref SourceRegion]
+                  DefaultHostLine: !If
+                    - HasDefaultHost
+                    - !Sub '  default_host: "${SourceDefaultHost}"'
+                    - "# default_host: not set"
+
+        05_cron:        # cron service only; install the connector's crontab after your first runs
+          commands:
+            01_crond:
+              command: systemctl enable --now crond
+
+        06_verify:      # service checks only; the stack never runs the connector
+          commands:
+            01_python:
+              command: >-
+                /opt/logserv-cw-connector/.venv/bin/python -c
+                "import sys, boto3, yaml; assert sys.version_info >= (3, 11), sys.version; print(sys.version.split()[0], boto3.__version__)"
+            02_crond_active:
+              command: systemctl is-active crond
+
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref InstanceLaunchTemplate
+        Version: !GetAtt InstanceLaunchTemplate.LatestVersionNumber
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PrivateSubnet
+      SecurityGroupIds: [!Ref InstanceSecurityGroup]
+      IamInstanceProfile: !Ref InstanceProfile
+      Monitoring: false
+      # No PropagateTagsToVolumeOnCreation: the root volume's Name comes from the launch template
+      # (otherwise the volume would get the instance's Name "<stack>-ec2" from two sources).
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda          # AL2023 root device
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref RootVolumeGiB
+            Encrypted: true
+            DeleteOnTermination: true
+      # No KeyName: SSH is not used. Access is SSM Session Manager only.
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Bootstrap only: all configuration lives in the cfn-init metadata above.
+          dnf install -y aws-cfn-bootstrap
+          /opt/aws/bin/cfn-init -v --stack ${AWS::StackName} --resource ConnectorInstance --configsets default --region ${AWS::Region}
+          /opt/aws/bin/cfn-signal -e $? --stack ${AWS::StackName} --resource ConnectorInstance --region ${AWS::Region}
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2" }
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  PrivateSubnetId:
+    Value: !Ref PrivateSubnet
+  NatPublicIp:
+    Description: Egress IP of the private subnet (for third-party allowlists)
+    Value: !Ref NatEip
+  InstanceId:
+    Value: !Ref ConnectorInstance
+  SsmStartSession:
+    Description: Shell access (no SSH)
+    Value: !Sub "aws ssm start-session --target ${ConnectorInstance} --region ${AWS::Region}"
+  WorkspaceBucketName:
+    Value: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  RunLogsS3Path:
+    Value: !Sub
+      - "s3://${Bucket}/${WorkspacePrefix}/run-logs/"
+      - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  ConfigFileOnInstance:
+    Value: /opt/logserv-cw-connector/logserv_config.yaml
+  InstallOrUpgradeAppCommand:
+    Description: Run on the instance to install or upgrade the connector, after uploading the package to this location
+    Value: !Sub
+      - "sudo /usr/local/sbin/logserv-install-app ${Bucket} ${WorkspacePrefix}/app/logserv-cw-connector.tar.gz <sha256-of-package>"
+      - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  AppPackageS3Uri:
+    Description: Upload the connector package here before running InstallOrUpgradeAppCommand
+    Value: !Sub
+      - "s3://${Bucket}/${WorkspacePrefix}/app/logserv-cw-connector.tar.gz"
+      - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  ManualLiveTestCommand:
+    Description: Run on the instance to run the connector exactly as cron does
+    Value: "sudo -u sap-logserv-cw-conn env APP_DIR=/opt/logserv-cw-connector PYTHON=/opt/logserv-cw-connector/.venv/bin/python /opt/logserv-cw-connector/run_logserv_connector_INGEST_LATEST_LOGS.sh"
+  ReapplyConfigCommand:
+    Description: Optional. Re-applies the instance configuration from the template. Overwrites logserv_config.yaml, so back it up first
+    Value: !Sub "sudo /opt/aws/bin/cfn-init -v --stack ${AWS::StackName} --resource ConnectorInstance --configsets default --region ${AWS::Region}"
+  BootstrapLogOnInstance:
+    Description: Instance setup logs, if the stack fails waiting for the instance
+    Value: /var/log/cfn-init.log and /var/log/cfn-init-cmd.log

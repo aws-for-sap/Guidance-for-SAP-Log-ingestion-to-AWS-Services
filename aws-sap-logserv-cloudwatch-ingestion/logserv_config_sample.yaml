@@ -1,0 +1,153 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+# =============================================================================
+# logserv-cw-connector v1.2 — Sample Configuration
+# =============================================================================
+#
+# Copy this file to logserv_config.yaml and edit to match your environment.
+#
+# Usage:
+#   python3 logserv_cw_connector.py --config logserv_config.yaml [options]
+#
+# This file can also be stored in S3 and referenced by URI:
+#   python3 logserv_cw_connector.py --config s3://my-bucket/config/logserv_config.yaml
+#
+# All connection parameters live here — the CLI controls only runtime behavior.
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# workspace — the connector's own S3 storage for cursors, locks, and run logs
+# -----------------------------------------------------------------------------
+# Must be a bucket the connector can WRITE to (s3:GetObject, s3:PutObject,
+# s3:DeleteObject, s3:ListBucket). This is separate from source buckets,
+# which may be read-only (e.g. SAP/RISE-owned).
+#
+# The connector creates this structure automatically:
+#   s3://{bucket}/{prefix}/cursors/cursor-{source_id}.json
+#   s3://{bucket}/{prefix}/locks/{source_id}.lock
+#   s3://{bucket}/{prefix}/run-logs/{YYYY-MM-DD}/{timestamp}_{mode}_partNNNN.log
+#
+workspace:
+  # REQUIRED — S3 bucket name (no s3:// prefix, no trailing slash)
+  bucket: "<your-workspace-bucket>"       # a bucket you own, for example <account-id>-logserv-cw-connector-workspace
+
+  # S3 key prefix for all connector artifacts.
+  # Default: "logserv-connector"
+  prefix: "logserv-connector"
+
+  # REQUIRED — AWS region of the workspace bucket.
+  # Must be the same region where the connector runs (EC2 instance, Lambda,
+  # or container). STS AssumeRole calls and S3 config/rules reads use this
+  # region for their regional endpoints.
+  region: "us-east-1"
+
+  # Circuit breaker: if more than this many files fail in a single run,
+  # the cursor is NOT advanced — the next run replays from the old position.
+  # Default: 100
+  max_failed_keys: 100
+
+  # Per-key retry limit across runs. Keys that fail more than this many times
+  # are permanently skipped and removed from the failed_keys list.
+  # Default: 3
+  max_retries: 3
+
+
+# -----------------------------------------------------------------------------
+# cloudwatch — where log records are written
+# -----------------------------------------------------------------------------
+cloudwatch:
+  # REQUIRED — AWS region for CloudWatch Logs
+  region: "us-east-1"
+
+  # Cross-account CW write role. Omit or leave empty for same-account.
+  # When set, the connector assumes this role to create log groups/streams
+  # and write log events. The execution role must have sts:AssumeRole
+  # permission for this ARN. Credentials auto-refresh on long runs.
+  # role_arn: "arn:aws:iam::CENTRAL_LOGGING_ACCT:role/logserv-cw-writer"
+  role_arn: ""
+
+  # Retention policy applied to log groups.
+  # Valid values: 0 (never expire), 1, 3, 5, 7, 14, 30, 60, 90, 120, 150,
+  #               180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922,
+  #               3288, 3653
+  # Default: 30
+  retention_days: 30
+
+  # How retention is applied:
+  #   "enforce"  — PutRetentionPolicy on every log group every run.
+  #                The config file is the source of truth. Any manually-set
+  #                retention is overwritten.
+  #   "respect"  — PutRetentionPolicy only on log groups created during this
+  #                run. Existing groups keep their current retention. Use when
+  #                operators need per-group retention (compliance holds, audits).
+  # Default: "enforce"
+  retention_mode: "enforce"
+
+
+# -----------------------------------------------------------------------------
+# rules_file — routing rules that map log records to CloudWatch log groups
+# -----------------------------------------------------------------------------
+# Path to the YAML routing rules file. Can be:
+#   - Relative path (resolved from the directory containing THIS config file)
+#   - Absolute path
+#   - S3 URI (s3://bucket/key) — useful for container/Lambda deployments
+#
+# The rules file defines 50 log group definitions covering HANA, ABAP, Java,
+# Linux, Windows, DNS, SCC, Web Dispatcher, BOBJ, and Sybase ASE log types.
+# See logserv_cw_connector_log_group_naming_rules.yaml for the full reference.
+#
+rules_file: "logserv_cw_connector_log_group_naming_rules.yaml"
+
+
+# -----------------------------------------------------------------------------
+# sources — one or more S3 locations to read log files from
+# -----------------------------------------------------------------------------
+# Each source gets its own cursor and lock for independent progress tracking.
+# Sources are processed sequentially.
+#
+# SINGLE SOURCE — use "source:" (singular):
+#
+source:
+  # REQUIRED — S3 bucket containing log files
+  bucket: "<your-logserv-bucket>"         # a bucket you own or that SAP shared with you
+
+  # REQUIRED — S3 key prefix. The connector discovers files recursively
+  # under this prefix using BFS traversal.
+  prefix: "logserv"
+
+  # REQUIRED — AWS region of this S3 bucket
+  region: "us-east-1"
+
+  # Cross-account S3 read role. Omit or leave empty for same-account.
+  # When set, the connector assumes this role to list and read objects.
+  # The execution role must have sts:AssumeRole permission for this ARN.
+  # role_arn: "arn:aws:iam::SOURCE_ACCT:role/logserv-s3-reader"
+  role_arn: ""
+
+  # Hostname used as the CloudWatch log stream name for CSV files.
+  # NDJSON files use the "host" field from each record instead.
+  # Default: "{bucket}_{prefix}" (auto-derived)
+  # default_host: "saphost01"
+  default_host: ""
+
+
+# MULTIPLE SOURCES — use "sources:" (plural) instead of "source:".
+# Uncomment the block below and remove/comment the "source:" block above.
+# Cannot have both "source:" and "sources:" in the same config.
+#
+# sources:
+#   # Primary source — same account
+#   - bucket: "<your-logserv-bucket>"
+#     prefix: "logserv"
+#     region: "us-east-1"
+#     role_arn: ""
+#     default_host: ""
+#
+#   # DR source — cross-account
+#   - bucket: "<your-logserv-dr-bucket>"
+#     prefix: "logserv"
+#     region: "eu-west-1"
+#     role_arn: "arn:aws:iam::DR_ACCT:role/logserv-s3-reader"
+#     default_host: ""

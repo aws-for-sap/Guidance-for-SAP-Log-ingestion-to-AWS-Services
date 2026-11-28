@@ -1,0 +1,60 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+#####################################################################################
+# ai-log-analyst-customer-defaults.yaml  —  SAMPLE for the AgentCore (us-east-1) PoC
+#
+# Shared defaults for all workloads. Lives in S3 alongside the workload YAML(s):
+#   s3://<BUCKET>/ai-log-analyst/config/ai-log-analyst-customer-defaults.yaml
+#
+# The workload YAML points at this file via `customer_defaults_location`
+# (REQUIRED for s3:// configs — the "same folder" auto-discovery is untested
+# for S3 and expected to fail). Workload YAML values WIN over anything here.
+#####################################################################################
+
+# ---- Regions (host = us-east-1 for this customer) --------------------------------
+default_aws_services_region: "us-east-1"     # CloudWatch Logs Insights, SNS, STS
+bedrock_region: "us-east-1"                   # Bedrock InvokeModel
+
+# ---- Model --------------------------------------------------------------------
+# us. = cross-Region inference profile; model access must be enabled in EVERY
+# region it can route to (us-east-1, us-east-2, us-west-2) and no SCP may block it.
+bedrock_model_id: "us.anthropic.claude-sonnet-4-6"
+
+# ---- Prompts: handled by the wrapper (leave UNSET) -------------------------------
+# The wrapper stages the 3 prompt files into each run's working dir; the core's
+# default prompt_template_location='./' finds them. Path-independent — do NOT set an
+# absolute prompt path (it would couple the config to a specific image layout).
+# prompt_template_location: "/opt/ai-log-analyst/app/"
+
+# ---- Cross-account CloudWatch log reading (reader role lives in each source acct)-
+# One setting covers all log groups (v5.8.5). Override per-group if topology is mixed.
+# Set the real ARN in the workload YAML or here once reader roles exist:
+# default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::<SOURCE_ACCT>:role/ai-log-analyst-cw-reader"
+# default_assume_role_region_on_all_cw_log_groups: ""   # blank = default_aws_services_region
+
+# ---- Analysis knobs (tuned for LARGE volume; see guide §8) -----------------------
+use_algorithmic_log_compression: "Y"          # also reduces guardrail false-positives
+cw_parallel_queries: 8                         # account quota: 100 concurrent / 10 StartQuery/s
+bedrock_parallel_calls: 5                      # watch for ThrottlingException on large runs
+cost_control_max_llm_input_chars_allowed_per_run: 100000000
+
+# ---- System prompt (SAP baseline; swap to the all-AWS prompt for non-SAP) --------
+system_prompt: "You are an IT expert in SAP Basis Administration, SAP application functionality for all modules, Linux OS, Windows OS, SAP HANA Database, SQL databases, networking, AWS cloud, and other technologies related to running enterprise IT systems."
+
+# ---- Notifications ---------------------------------------------------------------
+# SNS is OPTIONAL. Leave topic_arn blank = off (baseline = outputs to S3 only).
+# When set, SNS sends the TEXT report only (no HTML dashboard — SNS can't attach).
+# topic_arn: "arn:aws:sns:us-east-1:<HOST_ACCT>:ai-log-analyst-reports"
+topic_arn: ""
+analysis_report_email_subject: "AI Log Analysis Report for System Issues"
+
+# Direct mailx/s-nail email is NOT available in the container (no MTA) — leave off.
+send_email_enabled: "N"
+
+# ---- Guardrails (see guide §7) ---------------------------------------------------
+# If the customer force-attaches a Bedrock guardrail that false-positives on log
+# text, enable tagging so only one innocuous line is evaluated:
+# use_guardrail_data_tagging_flag: "Y"
+# use_guardrailIdentifier: "<id>"
+# use_guardrailVersion: "DRAFT"

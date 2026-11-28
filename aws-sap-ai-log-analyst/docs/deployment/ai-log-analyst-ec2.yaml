@@ -1,0 +1,1068 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  AI Log Analyst (v5.8.5) on Amazon EC2. Analyzes Amazon CloudWatch Logs with CloudWatch Logs Insights
+  and Amazon Bedrock. Creates a new VPC (private subnet, NAT gateway, S3 gateway endpoint, optional
+  interface endpoints), an Amazon Linux 2023 instance (Session Manager access only, IMDSv2), an S3
+  workspace bucket, and a least-privilege instance role.
+
+# =====================================================================================
+# AI Log Analyst on Amazon EC2
+#
+# Deployment steps, options and cross-account setup: README.md in the repository root
+#
+# What the stack does
+#   - Builds the network and the instance, and installs Python, the cron service and the
+#     analyst's dependencies (boto3, PyYAML, requests, drain3).
+#   - Writes a starter workload config to /opt/ai-log-analyst/config/ai-log-analyst-config.yaml
+#     at first boot. After that the file is yours to edit.
+#   - Optionally installs the analyst package (AppArtifactBucket/AppArtifactKey). If that
+#     install fails, the deploy still succeeds. Run ai-log-analyst-install-app by hand.
+#   - Doesn't run the analyst or create cron jobs.
+#   - Configures the instance once, at first boot. Stack updates don't reconfigure a running
+#     instance.
+#
+# What the instance role may do
+#   - CloudWatch Logs: READ ONLY (DescribeLogGroups, StartQuery, GetQueryResults) on log groups
+#     in this account that match LogGroupNamePattern, in any Region. No log writes.
+#   - Amazon Bedrock: InvokeModel / InvokeModelWithResponseStream on the foundation models that
+#     match BedrockModelArnPattern and on this account's matching inference profiles.
+#   - S3: read/write only under <WorkspacePrefix>/ in the workspace bucket, except
+#     <WorkspacePrefix>/app/ (read only), so the analyst can't replace the package that
+#     ai-log-analyst-install-app installs as root.
+#   - STS: GetCallerIdentity, plus AssumeRole on the roles in CrossAccountRoleArns.
+#   NOT included (add an inline policy if a workload uses them): sns:Publish (topic_arn),
+#   kms:GenerateDataKey/Decrypt (s3_encryption_type aws:kms), bedrock:ApplyGuardrail
+#   (use_guardrailIdentifier), and any S3 bucket other than the workspace bucket.
+#
+# Interface endpoints (CreateInterfaceEndpoints=true): SSM, SSM Messages, EC2 Messages,
+#   CloudWatch Logs, STS and - only when BedrockRegion is this stack's Region - Bedrock Runtime.
+#   Calls to those services stay on the AWS network. Everything else (PyPI, dnf repos outside
+#   S3, CloudFormation, Bedrock in another Region) still goes through the NAT gateway.
+#
+# Retained resources: the workspace bucket <account-id>-ai-log-analyst-workspace is kept
+#   when you delete the stack.
+#
+# Cost: NAT gateway (hourly and per GB), interface endpoints (hourly per endpoint and per GB),
+#   the EC2 instance, the Elastic IP, flow-log ingestion, and Bedrock and Logs Insights usage.
+# =====================================================================================
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label: { default: "Network (new VPC)" }
+        Parameters: [AvailabilityZone, VpcCidr, PublicSubnetCidr, PrivateSubnetCidr, CreateInterfaceEndpoints, EnableVpcFlowLogs, FlowLogRetentionDays]
+      - Label: { default: "EC2 instance" }
+        Parameters: [InstanceType, LatestAmiId, RootVolumeGiB, PythonVersion]
+      - Label: { default: "Analyst - Amazon Bedrock" }
+        Parameters: [BedrockRegion, BedrockModelId, BedrockModelArnPattern, AllowBedrockMarketplaceSubscribe]
+      - Label: { default: "Analyst - CloudWatch Logs" }
+        Parameters: [LogGroupNamePattern, StarterLogGroupName]
+      - Label: { default: "Analyst - workspace" }
+        Parameters: [ExistingWorkspaceBucketName, WorkspacePrefix, AccessLogBucketName]
+      - Label: { default: "Analyst - app code" }
+        Parameters: [AppArtifactBucket, AppArtifactKey]
+      - Label: { default: "Analyst - cross-account log groups (optional)" }
+        Parameters: [CrossAccountRoleArns]
+
+Parameters:
+  # ---------- Network ----------
+  AvailabilityZone:
+    Type: String
+    Default: ""
+    Description: >-
+      AZ for both subnets, e.g. us-east-1a. Leave blank to use the region's first AZ.
+      Check that the AZ offers your InstanceType and, if CreateInterfaceEndpoints is true,
+      the interface endpoint services (see the deployment guide).
+  VpcCidr:
+    Type: String
+    Default: 10.30.0.0/16
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  PublicSubnetCidr:
+    Type: String
+    Default: 10.30.0.0/24
+    Description: Holds ONLY the NAT gateway. No instances run here.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  PrivateSubnetCidr:
+    Type: String
+    Default: 10.30.10.0/24
+    Description: The EC2 instance and the interface endpoints run here. No public IPs.
+    AllowedPattern: '^(\d{1,3}\.){3}\d{1,3}/(1[6-9]|2[0-8])$'
+  CreateInterfaceEndpoints:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Create interface VPC endpoints (private DNS) for SSM, SSM Messages, EC2 Messages,
+      CloudWatch Logs, STS and, if BedrockRegion is this Region, Bedrock Runtime.
+      Each endpoint is billed hourly. Set false to send that traffic through the NAT gateway.
+  EnableVpcFlowLogs:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+  FlowLogRetentionDays:
+    Type: Number
+    Default: 30
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365]
+
+  # ---------- EC2 ----------
+  InstanceType:
+    Type: String
+    Default: m8i.large
+    AllowedPattern: '^[a-z][a-z0-9-]*\.[a-z0-9]+$'
+    Description: >-
+      Any EC2 instance type. The default m8i.large is x86_64. For a Graviton (Arm) type,
+      e.g. t4g.large or m8g.large, ALSO change LatestAmiId to the arm64 path.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Description: >-
+      Public SSM parameter for the latest AL2023 AMI. For Arm use
+      /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+  RootVolumeGiB:
+    Type: Number
+    Default: 20
+    MinValue: 8
+    MaxValue: 200
+  PythonVersion:
+    Type: String
+    Default: "3.12"
+    AllowedValues: ["3.11", "3.12", "3.13"]
+    Description: Installed side by side with the AL2023 system python3 (3.9), which is left untouched.
+
+  # ---------- Analyst: Bedrock ----------
+  BedrockRegion:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z]{2}(-[a-z]+)+-\d$'
+    Description: >-
+      Region the analyst sends Bedrock calls to (bedrock_region in the config). Leave blank to
+      use this stack's Region. The Bedrock Runtime interface endpoint is created only when this
+      is this stack's Region; otherwise Bedrock calls go through the NAT gateway.
+  BedrockModelId:
+    Type: String
+    Default: us.anthropic.claude-sonnet-4-6
+    AllowedPattern: '^[A-Za-z0-9.:_/-]+$'
+    Description: >-
+      Model or inference profile ID written to the starter config (bedrock_model_id). The
+      default is a US cross-Region inference profile, so it works only from a US BedrockRegion.
+      It must match BedrockModelArnPattern.
+  BedrockModelArnPattern:
+    Type: String
+    Default: "anthropic.claude-sonnet-4-6*"
+    AllowedPattern: '^[A-Za-z0-9.:_*-]+$'
+    Description: >-
+      Foundation model ID pattern the instance role may invoke, in any Region (cross-Region
+      inference profiles route to several Regions). The role may also invoke this account's
+      inference profiles whose ID ends with this pattern (for example us.<pattern>). Change it
+      when you change BedrockModelId. Set "*" to allow every model and inference profile.
+  AllowBedrockMarketplaceSubscribe:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: >-
+      Allow aws-marketplace:Subscribe and ViewSubscriptions, which some models need the first
+      time they are used in an account. You can set false after the first successful run.
+
+  # ---------- Analyst: CloudWatch Logs ----------
+  LogGroupNamePattern:
+    Type: String
+    Default: "*"
+    AllowedPattern: '^[A-Za-z0-9_./#*-]+$'
+    Description: >-
+      Log group names in THIS account the instance role may query, as an IAM wildcard,
+      e.g. "/sap-logserv/*" or "sap-*". "*" allows every log group. Log groups in other
+      accounts are controlled by the cross-account roles, not by this value.
+  StarterLogGroupName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[A-Za-z0-9_./#-]{1,512}$'
+    Description: >-
+      Optional. One log group name written to the starter config, e.g.
+      /sap-logserv/prd/hana/indexserver-trace. Leave blank to edit the config later.
+
+  # ---------- Analyst: workspace ----------
+  ExistingWorkspaceBucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: >-
+      Leave blank to CREATE the workspace bucket <account-id>-ai-log-analyst-workspace.
+      Set to an existing bucket name (e.g. one retained from a deleted stack) to REUSE it:
+      the stack then does not create, tag, add a policy to, or delete that bucket.
+  WorkspacePrefix:
+    Type: String
+    Default: ai-log-analyst
+    AllowedPattern: '^[A-Za-z0-9_.-]+$'
+    Description: >-
+      Prefix in the workspace bucket for the app package, run logs, and any configs, outputs
+      or data lake files you choose to keep in S3. The instance role can use only this prefix.
+
+  AccessLogBucketName:
+    Type: String
+    Default: ""
+    AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
+    Description: >-
+      Optional. Existing S3 bucket for server access logs of the workspace bucket. Leave blank to
+      turn access logging off. The target bucket must allow logging.s3.amazonaws.com to write
+      (see the deployment guide). Applies only when the stack creates the workspace bucket.
+
+  # ---------- Analyst: app code ----------
+  AppArtifactBucket:
+    Type: String
+    Default: ""
+    Description: >-
+      Bucket holding the analyst .tar.gz (same account). Leave blank to build a base box
+      only; install later with /usr/local/sbin/ai-log-analyst-install-app.
+  AppArtifactKey:
+    Type: String
+    Default: ""
+    Description: Object key of the analyst .tar.gz.
+
+  # ---------- Analyst: cross-account ----------
+  CrossAccountRoleArns:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      Optional. Comma-separated IAM role ARNs in other accounts that the instance role may assume
+      to query their log groups (assume_role_arn or default_assume_role_arn_on_all_cw_log_groups
+      in the config), e.g. arn:aws:iam::111122223333:role/ai-log-analyst-cw-reader.
+
+Conditions:
+  UseFirstAz: !Equals [!Ref AvailabilityZone, ""]
+  UseStackRegionForBedrock: !Or
+    - !Equals [!Ref BedrockRegion, ""]
+    - !Equals [!Ref BedrockRegion, !Ref "AWS::Region"]
+  CreateEndpoints: !Equals [!Ref CreateInterfaceEndpoints, "true"]
+  CreateBedrockEndpoint: !And [!Condition CreateEndpoints, !Condition UseStackRegionForBedrock]
+  HasStarterLogGroup: !Not [!Equals [!Ref StarterLogGroupName, ""]]
+  AllowMarketplace: !Equals [!Ref AllowBedrockMarketplaceSubscribe, "true"]
+  HasAppArtifact: !And
+    - !Not [!Equals [!Ref AppArtifactBucket, ""]]
+    - !Not [!Equals [!Ref AppArtifactKey, ""]]
+  CreateFlowLogs: !Equals [!Ref EnableVpcFlowLogs, "true"]
+  CreateWorkspaceBucket: !Equals [!Ref ExistingWorkspaceBucketName, ""]
+  HasCrossAccountRoles: !Not [!Equals [!Join ["", !Ref CrossAccountRoleArns], ""]]
+  HasAccessLogBucket: !Not [!Equals [!Ref AccessLogBucketName, ""]]
+
+Resources:
+  # =================================================================================
+  # NETWORK: VPC, public subnet (NAT only), private subnet (EC2), IGW, NAT, routes
+  # =================================================================================
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true        # required for SSM, S3 endpoint DNS and interface endpoint private DNS
+      EnableDnsHostnames: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-vpc" }
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-igw" }
+
+  VpcGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PublicSubnetCidr
+      AvailabilityZone: !If [UseFirstAz, !Select [0, !GetAZs ""], !Ref AvailabilityZone]
+      MapPublicIpOnLaunch: false    # the NAT uses an EIP; nothing else should get a public IP
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-public-nat" }
+
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref PrivateSubnetCidr
+      AvailabilityZone: !If [UseFirstAz, !Select [0, !GetAZs ""], !Ref AvailabilityZone]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-private" }
+
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-public-rt" }
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  NatEip:
+    Type: AWS::EC2::EIP
+    DependsOn: VpcGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-nat-eip" }
+
+  NatGateway:
+    Type: AWS::EC2::NatGateway
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      AllocationId: !GetAtt NatEip.AllocationId
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-nat" }
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-private-rt" }
+
+  PrivateDefaultRoute:          # private subnet -> NAT: PyPI, dnf, CloudFormation, Bedrock in other Regions,
+    Type: AWS::EC2::Route       # and SSM/Logs/STS/Bedrock when CreateInterfaceEndpoints is false
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NatGateway
+
+  PrivateSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnet
+      RouteTableId: !Ref PrivateRouteTable
+
+  # Free gateway endpoint. Same-region S3 traffic (workspace, AL2023 dnf repo) skips the NAT,
+  # which cuts NAT data charges. Default (full-access) policy on purpose: a restrictive policy
+  # breaks dnf unless it allows al2023-repos-<region>-de612dc2.
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Gateway
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      RouteTableIds: [!Ref PrivateRouteTable]
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-s3-endpoint" }
+
+  # ---------- Interface endpoints (optional; CreateInterfaceEndpoints) ----------
+  # Private DNS is on, so the SDK, the AWS CLI and the SSM agent use them with no config change.
+  # Default (full-access) endpoint policies; the instance role is what limits access.
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: CreateEndpoints
+    Properties:
+      GroupDescription: AI Log Analyst interface endpoints - HTTPS from the analyst instance only
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          SourceSecurityGroupId: !Ref InstanceSecurityGroup
+          Description: HTTPS from the AI Log Analyst instance
+      SecurityGroupEgress:          # replaces the default allow-all egress; endpoints don't initiate traffic
+        - IpProtocol: "-1"
+          CidrIp: 127.0.0.1/32
+          Description: No outbound traffic
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-endpoint-sg" }
+
+  SsmEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssm"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ssm-endpoint" }
+
+  SsmMessagesEndpoint:          # Session Manager data channel
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ssmmessages"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ssmmessages-endpoint" }
+
+  Ec2MessagesEndpoint:          # used by SSM Agent versions older than 3.3.40.0
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.ec2messages"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2messages-endpoint" }
+
+  LogsEndpoint:                 # CloudWatch Logs Insights queries (StartQuery, GetQueryResults)
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.logs"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-logs-endpoint" }
+
+  StsEndpoint:                  # GetCallerIdentity and cross-account AssumeRole
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateEndpoints
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.sts"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-sts-endpoint" }
+
+  BedrockRuntimeEndpoint:       # InvokeModel; only when BedrockRegion is this stack's Region
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateBedrockEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      VpcEndpointType: Interface
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.bedrock-runtime"
+      SubnetIds: [!Ref PrivateSubnet]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      PrivateDnsEnabled: true
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-bedrock-runtime-endpoint" }
+
+  # ---------- VPC flow logs (best practice; toggle off to save cost) ----------
+  FlowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: CreateFlowLogs
+    Metadata:
+      # cfn-guard false positive: RetentionInDays is always set from the FlowLogRetentionDays
+      # parameter (AllowedValues only); the rule cannot resolve a parameter reference.
+      guard:
+        SuppressedRules:
+          - CW_LOGGROUP_RETENTION_PERIOD_CHECK
+    Properties:
+      LogGroupName: !Sub "/vpc/${AWS::StackName}/flow-logs"
+      RetentionInDays: !Ref FlowLogRetentionDays
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-logs" }
+
+  FlowLogRole:
+    Type: AWS::IAM::Role
+    Condition: CreateFlowLogs
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: vpc-flow-logs.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { "aws:SourceAccount": !Ref "AWS::AccountId" }
+      Policies:
+        - PolicyName: flow-logs-to-cwl
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents, logs:DescribeLogStreams]
+                Resource: !Sub "${FlowLogGroup.Arn}:*"
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: "*"
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-log-role" }
+
+  VpcFlowLog:
+    Type: AWS::EC2::FlowLog
+    Condition: CreateFlowLogs
+    Properties:
+      ResourceId: !Ref Vpc
+      ResourceType: VPC
+      TrafficType: REJECT     # rejected traffic only, to keep cost low
+      LogDestinationType: cloud-watch-logs
+      LogGroupName: !Ref FlowLogGroup
+      DeliverLogsPermissionArn: !GetAtt FlowLogRole.Arn
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-flow-log" }
+
+  # =================================================================================
+  # S3 WORKSPACE BUCKET (app package, run logs, optional S3 configs/outputs/data lake)
+  # =================================================================================
+  WorkspaceBucket:
+    Type: AWS::S3::Bucket
+    Condition: CreateWorkspaceBucket        # skipped when ExistingWorkspaceBucketName is set
+    # RetainExceptOnCreate: if the stack's FIRST create rolls back, the (empty) bucket is deleted,
+    # so a re-run doesn't fail on "already exists". On a normal stack delete the bucket is KEPT.
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    Metadata:
+      # cfn-guard false positive:
+      # S3_BUCKET_NO_PUBLIC_RW_ACL: ACLs are disabled (BucketOwnerEnforced) and all four
+      #   Block Public Access settings are on, so AccessControl is not used.
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_NO_PUBLIC_RW_ACL
+    Properties:
+      BucketName: !Sub "${AWS::AccountId}-ai-log-analyst-workspace"
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      # Versioning is on, so an overwritten or deleted config, package or report can be
+      # recovered for 30 days. Run logs (<WorkspacePrefix>/run-logs/) expire after 90 days.
+      # Everything else (app package, configs, outputs, data lake) is kept until you delete it,
+      # or until an object-tag lifecycle rule you add (data_lake_object_tags) expires it.
+      VersioningConfiguration:
+        Status: Enabled
+      # Optional server access logs (AccessLogBucketName) to a bucket you govern separately.
+      LoggingConfiguration: !If
+        - HasAccessLogBucket
+        - DestinationBucketName: !Ref AccessLogBucketName
+          LogFilePrefix: !Sub "${AWS::AccountId}-ai-log-analyst-workspace/"
+        - !Ref "AWS::NoValue"
+      LifecycleConfiguration:
+        Rules:
+          - Id: abort-incomplete-mpu
+            Status: Enabled
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 }
+          - Id: expire-noncurrent-versions-30d
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+            ExpiredObjectDeleteMarker: true
+          - Id: expire-run-logs-90d
+            Status: Enabled
+            Prefix: !Sub "${WorkspacePrefix}/run-logs/"
+            ExpirationInDays: 90
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::AccountId}-ai-log-analyst-workspace" }
+
+  WorkspaceBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: CreateWorkspaceBucket        # never overwrite the policy on a bucket this stack doesn't own
+    Metadata:
+      # cfn-guard false positive:
+      # S3_BUCKET_SSL_REQUESTS_ONLY: DenyInsecureTransport denies requests where aws:SecureTransport
+      #   is false. The rule matches only one literal statement form.
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_SSL_REQUESTS_ONLY
+    Properties:
+      Bucket: !Ref WorkspaceBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: "s3:*"
+            Resource:
+              - !GetAtt WorkspaceBucket.Arn
+              - !Sub "${WorkspaceBucket.Arn}/*"
+            Condition:
+              Bool: { "aws:SecureTransport": "false" }
+
+  # =================================================================================
+  # IAM: instance role and profile (same account, least privilege)
+  # =================================================================================
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: AI Log Analyst EC2 instance role
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: !Sub "ec2.${AWS::URLSuffix}" }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"   # Session Manager only
+      Policies:
+        - PolicyName: ai-log-analyst
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # ---- CloudWatch Logs: read only, through Logs Insights ----
+              - Sid: LogsDescribe          # log group discovery and wildcard expansion
+                Effect: Allow
+                Action: logs:DescribeLogGroups
+                Resource: !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:*"
+              - Sid: LogsInsightsStartQuery
+                Effect: Allow
+                Action: logs:StartQuery
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${LogGroupNamePattern}"
+                  - !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${LogGroupNamePattern}:*"
+              - Sid: LogsInsightsGetResults   # GetQueryResults takes a query ID, not a log group name
+                Effect: Allow
+                Action: logs:GetQueryResults
+                Resource: "*"
+              # ---- Amazon Bedrock ----
+              # A cross-Region inference profile needs the profile AND the foundation model in every
+              # Region it routes to; global profiles use a Region-less model ARN. The "*" Region
+              # covers all of these. BedrockModelArnPattern limits the models and profiles.
+              - Sid: BedrockInvoke
+                Effect: Allow
+                Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockModelArnPattern}"
+                  - !Sub "arn:${AWS::Partition}:bedrock:*:${AWS::AccountId}:inference-profile/*${BedrockModelArnPattern}"
+              - !If
+                - AllowMarketplace
+                - Sid: BedrockFirstUseModelSubscribe   # first use of some models in an account
+                  Effect: Allow
+                  Action: [aws-marketplace:Subscribe, aws-marketplace:ViewSubscriptions]
+                  Resource: "*"
+                - !Ref "AWS::NoValue"
+              # ---- S3 workspace: only <WorkspacePrefix>/ ----
+              - Sid: WorkspaceBucketLevel     # list, head_bucket, location, multipart listing
+                Effect: Allow
+                Action: [s3:ListBucket, s3:GetBucketLocation, s3:ListBucketMultipartUploads]
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}"
+                  - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+              - Sid: WorkspaceObjects         # app package, configs, outputs, logs, data lake, write tests
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:PutObjectTagging
+                  - s3:DeleteObject
+                  - s3:ListMultipartUploadParts
+                  - s3:AbortMultipartUpload
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/${WorkspacePrefix}/*"
+                  - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+              - Sid: DenyAppPackageWrite      # the app package is uploaded by an operator, never by the analyst
+                Effect: Deny
+                Action: [s3:PutObject, s3:DeleteObject, s3:PutObjectTagging]
+                Resource: !Sub
+                  - "arn:${AWS::Partition}:s3:::${Bucket}/${WorkspacePrefix}/app/*"
+                  - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+              # ---- STS ----
+              - Sid: StsCallerIdentity        # local account ID for the data lake and log group ARNs
+                Effect: Allow
+                Action: sts:GetCallerIdentity
+                Resource: "*"
+              - !If
+                - HasCrossAccountRoles
+                - Sid: CrossAccountAssumeRole
+                  Effect: Allow
+                  Action: sts:AssumeRole
+                  Resource: !Ref CrossAccountRoleArns
+                - !Ref "AWS::NoValue"
+              # ---- Bootstrap ----
+              - Sid: CfnInitAndSignal         # cfn-init reads metadata; cfn-signal reports the result
+                Effect: Allow
+                Action: [cloudformation:DescribeStackResource, cloudformation:SignalResource]
+                Resource: !Ref "AWS::StackId"
+              - !If
+                - HasAppArtifact
+                - Sid: AppArtifactRead
+                  Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Sub "arn:${AWS::Partition}:s3:::${AppArtifactBucket}/${AppArtifactKey}"
+                - !Ref "AWS::NoValue"
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-instance-role" }
+
+  InstanceProfile:            # instance profiles can't be tagged in CloudFormation
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  # =================================================================================
+  # SECURITY GROUP: no inbound; HTTPS out only
+  # =================================================================================
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: AI Log Analyst EC2 - no inbound; HTTPS egress only (endpoints, NAT, S3)
+      VpcId: !Ref Vpc
+      # No SecurityGroupIngress: SSM Session Manager needs no inbound ports.
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to interface endpoints, AWS APIs, AL2023 repos and PyPI via NAT or the S3 endpoint
+      # DNS (VPC resolver) and NTP (169.254.169.123) are link-local; security groups don't apply.
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2-sg" }
+
+  # Launch template: enforces IMDSv2 (AWS::EC2::Instance has no MetadataOptions) and sets the
+  # Name tags on the resources created at launch (root volume + primary network interface).
+  InstanceLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      TagSpecifications:                  # tags the launch template itself
+        - ResourceType: launch-template
+          Tags:
+            - { Key: Name, Value: !Sub "${AWS::StackName}-ec2-lt" }
+      LaunchTemplateData:
+        MetadataOptions:
+          HttpTokens: required            # IMDSv2 only
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+        TagSpecifications:
+          - ResourceType: volume
+            Tags:
+              - { Key: Name, Value: !Sub "${AWS::StackName}-root" }
+          - ResourceType: network-interface
+            Tags:
+              - { Key: Name, Value: !Sub "${AWS::StackName}-eni" }
+
+  # =================================================================================
+  # EC2 INSTANCE, configured ONCE at first boot by cfn-init (no cfn-hup auto-updates)
+  #
+  # Layout on the instance (owner ai-log-analyst):
+  #   /opt/ai-log-analyst/app/       code, prompt files, samples/ (replaced on every install)
+  #   /opt/ai-log-analyst/config/    workload configs + ai-log-analyst-customer-defaults.yaml (yours)
+  #   /opt/ai-log-analyst/output/    reports (output_locations in the starter config)
+  #   /opt/ai-log-analyst/log/       run logs and other log_locations files
+  #   /opt/ai-log-analyst/run/       working directory of each run (start-up copies of run logs)
+  #   /opt/ai-log-analyst/ai-log-analyst.env   environment for ai-log-analyst-run
+  # =================================================================================
+  AnalystInstance:
+    Type: AWS::EC2::Instance
+    DependsOn: [PrivateDefaultRoute, PrivateSubnetRouteTableAssociation, S3GatewayEndpoint]  # egress must exist before boot
+    CreationPolicy:
+      ResourceSignal:
+        Count: 1
+        Timeout: PT25M
+    Metadata:
+      AWS::CloudFormation::Init:
+        configSets:
+          default: [01_os, 02_python, 03_app, 04_config, 05_cron, 06_verify]
+
+        01_os:
+          commands:
+            01_packages:
+              command: !Sub "dnf install -y cronie python${PythonVersion} python${PythonVersion}-pip tar gzip"
+            02_service_user:
+              command: >-
+                id ai-log-analyst >/dev/null 2>&1 ||
+                useradd --system --home-dir /opt/ai-log-analyst --no-create-home
+                --shell /sbin/nologin ai-log-analyst
+            03_dirs:
+              command: >-
+                for d in /opt/ai-log-analyst /opt/ai-log-analyst/app /opt/ai-log-analyst/config
+                /opt/ai-log-analyst/output /opt/ai-log-analyst/log /opt/ai-log-analyst/run; do
+                install -d -o ai-log-analyst -g ai-log-analyst -m 0750 "$d" || exit 1; done
+
+        02_python:
+          commands:
+            01_venv:
+              command: !Sub >-
+                test -x /opt/ai-log-analyst/.venv/bin/python ||
+                /usr/bin/python${PythonVersion} -m venv /opt/ai-log-analyst/.venv
+            02_base_deps:     # pip needs PyPI through the NAT gateway; versions pinned (same as requirements.txt)
+              command: >-
+                /opt/ai-log-analyst/.venv/bin/python -m pip install --quiet 'pip==26.3' &&
+                /opt/ai-log-analyst/.venv/bin/python -m pip install --quiet
+                'boto3==1.44.3' 'pyyaml==6.0.3' 'requests==2.34.2' 'drain3==0.9.11'
+            03_owner:
+              command: chown -R ai-log-analyst:ai-log-analyst /opt/ai-log-analyst/.venv
+
+        03_app:
+          files:
+            /usr/local/sbin/ai-log-analyst-install-app:
+              mode: "000750"
+              owner: root
+              group: root
+              content: |
+                #!/bin/bash
+                # Usage: ai-log-analyst-install-app <bucket> <key-of-ai-log-analyst.tar.gz>
+                # Re-runnable. Replaces /opt/ai-log-analyst/app (the previous copy is kept as app.old).
+                # Never touches /opt/ai-log-analyst/config, except to add
+                # ai-log-analyst-customer-defaults.yaml when that file doesn't exist yet.
+                set -euo pipefail
+                BUCKET="$1"; KEY="$2"
+                BASE=/opt/ai-log-analyst; APP="$BASE/app"; CFG="$BASE/config"; SVC=ai-log-analyst
+                P1=ai-log-analyst-llm-prompt1-process-one-daily-log-chunk.txt
+                P2=ai-log-analyst-llm-prompt2-process-multiple-log-summaries-into-one-final-summary.txt
+                P3=ai-log-analyst-llm-prompt3-create-html-dashboard-from-summary-report.txt
+                DEFAULTS=ai-log-analyst-customer-defaults.yaml
+                TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+                aws s3 cp "s3://${BUCKET}/${KEY}" "${TMP}/pkg.tar.gz" --only-show-errors
+                mkdir -p "${TMP}/x"
+                tar -xzf "${TMP}/pkg.tar.gz" -C "${TMP}/x" --no-same-owner
+                # Package root = the folder that holds prompt file 1 (works with or without a top folder)
+                FOUND=$(find "${TMP}/x" -name "$P1" -print -quit)
+                if [ -z "$FOUND" ]; then echo "ERROR: $P1 not found in the package" >&2; exit 1; fi
+                ROOT=$(dirname "$FOUND")
+                for f in "$P2" "$P3"; do
+                  [ -f "$ROOT/$f" ] || { echo "ERROR: $f not found next to $P1" >&2; exit 1; }
+                done
+                mapfile -t PYS < <(find "$ROOT" -maxdepth 1 -type f -name 'ai-log-analyst*.py')
+                if [ "${#PYS[@]}" -ne 1 ]; then
+                  echo "ERROR: expected exactly one ai-log-analyst*.py in the package, found ${#PYS[@]}" >&2; exit 1
+                fi
+                NEW="$BASE/app.new"; rm -rf "$NEW"; install -d -m 0750 "$NEW" "$NEW/samples"
+                cp "${PYS[0]}" "$ROOT/$P1" "$ROOT/$P2" "$ROOT/$P3" "$NEW/"
+                ln -s "$(basename "${PYS[0]}")" "$NEW/ai-log-analyst.py"     # stable name for the wrapper
+                find "$ROOT" -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.md' -o -name '*.txt' \) \
+                  ! -name "$P1" ! -name "$P2" ! -name "$P3" -exec cp {} "$NEW/samples/" \;
+                if [ -f "$ROOT/requirements.txt" ]; then
+                  # Run pip as the app user, not root: the venv belongs to the app user, and a
+                  # package's install code must not run with root privileges.
+                  runuser -u "$SVC" -- "$BASE/.venv/bin/python" -m pip install --quiet -r /dev/stdin < "$ROOT/requirements.txt"
+                fi
+                rm -rf "$BASE/app.old"
+                if [ -d "$APP" ]; then mv "$APP" "$BASE/app.old"; fi
+                mv "$NEW" "$APP"
+                if [ ! -f "$CFG/$DEFAULTS" ] && [ -f "$ROOT/$DEFAULTS" ]; then
+                  cp "$ROOT/$DEFAULTS" "$CFG/$DEFAULTS"
+                  echo "Added $CFG/$DEFAULTS (edit it for your landscape)"
+                fi
+                chown -R "$SVC:$SVC" "$BASE"
+                VER=$(grep -m1 '^program_version' "$APP/ai-log-analyst.py" || echo 'program_version = unknown')
+                echo "Installed s3://${BUCKET}/${KEY} into ${APP}: $(basename "${PYS[0]}"), ${VER}"
+            /usr/local/bin/ai-log-analyst-run:
+              mode: "000755"
+              owner: root
+              group: root
+              content: |
+                #!/bin/bash
+                # Usage: ai-log-analyst-run <workload-config.yaml | s3://bucket/key.yaml>
+                #          [--starttime YYYY-MM-DDTHH:MM:SS --endtime YYYY-MM-DDTHH:MM:SS] [--s3region REGION]
+                # By hand:   sudo -u ai-log-analyst /usr/local/bin/ai-log-analyst-run /opt/ai-log-analyst/config/<file>.yaml
+                # From the app user's crontab, call it WITHOUT sudo.
+                # The analyst writes its own run log to log_locations (starter config: log/ and S3 run-logs/).
+                # It runs from /opt/ai-log-analyst/run, where the code also leaves a start-up copy of each
+                # run log (the lines printed before the config is read). Those copies are deleted after
+                # STARTUP_LOG_RETENTION_DAYS (ai-log-analyst.env, default 30).
+                # The run log doesn't capture stderr (Python tracebacks, argument errors), so this wrapper
+                # also appends stderr to log/ai-log-analyst-stderr.log, and one line per run with the exit
+                # code to log/run-history.log.
+                set -uo pipefail
+                BASE=/opt/ai-log-analyst
+                if [ "$#" -lt 1 ]; then
+                  echo "Usage: ai-log-analyst-run <config.yaml|s3://...> [--starttime ... --endtime ...] [--s3region ...]" >&2; exit 2
+                fi
+                # Relative paths to existing files become absolute (the run directory is run/)
+                ARGS=()
+                for a in "$@"; do
+                  if [ -f "$a" ]; then ARGS+=("$(realpath "$a")"); else ARGS+=("$a"); fi
+                done
+                set -a; . "$BASE/ai-log-analyst.env"; set +a
+                cd "$BASE/run" || exit 1
+                ERRLOG="$BASE/log/ai-log-analyst-stderr.log"
+                echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) ${ARGS[*]}" >> "$ERRLOG"
+                "$BASE/.venv/bin/python" -u "$BASE/app/ai-log-analyst.py" "${ARGS[@]}" 2> >(tee -a "$ERRLOG" >&2)
+                RC=$?
+                echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) exit=$RC ${ARGS[*]}" >> "$BASE/log/run-history.log"
+                find "$BASE/run" -maxdepth 1 -type f -name 'ai_log_analyst_run_log_RUN_*.txt' \
+                  -mtime +"${STARTUP_LOG_RETENTION_DAYS:-30}" -delete 2>/dev/null || true
+                echo "[i] ai-log-analyst-run exit code: $RC"
+                exit "$RC"
+          commands:
+            01_install:     # best-effort: a failure here does NOT fail the stack (see /var/log/cfn-init-cmd.log)
+              ignoreErrors: true
+              command: !If
+                - HasAppArtifact
+                - !Sub "/usr/local/sbin/ai-log-analyst-install-app '${AppArtifactBucket}' '${AppArtifactKey}'"
+                - "echo 'AppArtifactBucket/Key not set - base box only; run ai-log-analyst-install-app later.'"
+
+        04_config:
+          files:
+            /opt/ai-log-analyst/ai-log-analyst.env:
+              mode: "000640"
+              owner: ai-log-analyst
+              group: ai-log-analyst
+              content: !Sub |
+                # Written once at first boot by CloudFormation stack ${AWS::StackName}.
+                # Read by /usr/local/bin/ai-log-analyst-run before every run.
+                # TZ=UTC: not needed by the current analyst code, which works in UTC on any host.
+                # Kept as a safeguard for older copies of the code, which used the host time zone.
+                TZ=UTC
+                AWS_DEFAULT_REGION=${AWS::Region}
+                AWS_STS_REGIONAL_ENDPOINTS=regional
+                STARTUP_LOG_RETENTION_DAYS=30
+                # Only if a workload sets use_customer_llm_api_key_flag: "Y":
+                # AI_LOG_ANALYST_CUSTOMER_API_KEY=<your-key>
+            /opt/ai-log-analyst/config/ai-log-analyst-config.yaml:
+              mode: "000640"
+              owner: ai-log-analyst
+              group: ai-log-analyst
+              content: !Sub
+                - |
+                  # Starter workload config written once at first boot by CloudFormation stack ${AWS::StackName}.
+                  # This file is yours to edit. The stack does not update it after first boot.
+                  # WARNING: re-running cfn-init by hand (the stack's ReapplyConfigCommand output)
+                  # rewrites this file from the template. Back it up first.
+                  #
+                  # Settings not in this file come from ai-log-analyst-customer-defaults.yaml in this
+                  # same folder, then from the code defaults. Values in this file always win, even blank ones.
+                  # All settings: /opt/ai-log-analyst/app/samples/ai-log-analyst-sample-workload-full-config-v5.8.yaml
+
+                  cloudwatch_log_groups_to_process:
+                    - cloudwatch_log_group: "${LogGroupValue}"
+
+                  number_of_days_to_look_back: 1
+
+                  bedrock_model_id: "${BedrockModelId}"
+                  default_aws_services_region: "${AWS::Region}"
+                  bedrock_region: "${BedrockRegionValue}"
+
+                  # Cross-account log groups (v5.8.5). The role must also be in the stack's CrossAccountRoleArns.
+                  # default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::111122223333:role/ai-log-analyst-cw-reader"
+                  # default_assume_role_region_on_all_cw_log_groups: "${AWS::Region}"
+
+                  prompt_template_location: "/opt/ai-log-analyst/app/"
+                  output_locations: "/opt/ai-log-analyst/output/"
+                  # Run logs: kept on the instance and copied to S3 (run-logs/ expires after 90 days).
+                  log_locations:
+                    - "/opt/ai-log-analyst/log/"
+                    - path: "s3://${WsBucket}/${WorkspacePrefix}/run-logs/"
+                      region: "${AWS::Region}"
+                  # 0 = keep forever. N > 0 deletes reports and run logs older than N days, local AND S3.
+                  output_file_retention_days: 0
+                  # To also keep reports in S3 (the instance role can write only under ${WorkspacePrefix}/):
+                  # output_locations:
+                  #   - "/opt/ai-log-analyst/output/"
+                  #   - path: "s3://${WsBucket}/${WorkspacePrefix}/output/"
+                  #     region: "${AWS::Region}"
+
+                  # SNS and email are off. The instance role has no sns:Publish; add it before setting topic_arn.
+                  topic_arn: ""
+                  send_email_enabled: "N"
+                - WsBucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+                  LogGroupValue: !If [HasStarterLogGroup, !Ref StarterLogGroupName, "REPLACE-WITH-YOUR-LOG-GROUP-NAME"]
+                  BedrockRegionValue: !If [UseStackRegionForBedrock, !Ref "AWS::Region", !Ref BedrockRegion]
+
+        05_cron:        # cron service only; install the analyst's crontab after your first runs
+          commands:
+            01_crond:
+              command: systemctl enable --now crond
+
+        06_verify:      # service checks only; the stack never runs the analyst
+          commands:
+            01_python:
+              command: >-
+                /opt/ai-log-analyst/.venv/bin/python -c
+                "import sys, boto3, yaml, requests, drain3; assert sys.version_info >= (3, 11), sys.version; print(sys.version.split()[0], boto3.__version__)"
+            02_crond_active:
+              command: systemctl is-active crond
+
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref InstanceLaunchTemplate
+        Version: !GetAtt InstanceLaunchTemplate.LatestVersionNumber
+      ImageId: !Ref LatestAmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref PrivateSubnet
+      SecurityGroupIds: [!Ref InstanceSecurityGroup]
+      IamInstanceProfile: !Ref InstanceProfile
+      Monitoring: false
+      # No PropagateTagsToVolumeOnCreation: the root volume's Name comes from the launch template
+      # (otherwise the volume would get the instance's Name "<stack>-ec2" from two sources).
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda          # AL2023 root device
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref RootVolumeGiB
+            Encrypted: true
+            DeleteOnTermination: true
+      # No KeyName: SSH is not used. Access is SSM Session Manager only.
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Bootstrap only: all configuration lives in the cfn-init metadata above.
+          dnf install -y aws-cfn-bootstrap
+          /opt/aws/bin/cfn-init -v --stack ${AWS::StackName} --resource AnalystInstance --configsets default --region ${AWS::Region}
+          /opt/aws/bin/cfn-signal -e $? --stack ${AWS::StackName} --resource AnalystInstance --region ${AWS::Region}
+      Tags:
+        - { Key: Name, Value: !Sub "${AWS::StackName}-ec2" }
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  PrivateSubnetId:
+    Value: !Ref PrivateSubnet
+  NatPublicIp:
+    Description: Egress IP of the private subnet (for third-party allowlists, e.g. a customer LLM gateway)
+    Value: !Ref NatEip
+  InterfaceEndpoints:
+    Description: Interface endpoints created by this stack
+    Value: !If
+      - CreateEndpoints
+      - !If
+        - CreateBedrockEndpoint
+        - "ssm, ssmmessages, ec2messages, logs, sts, bedrock-runtime"
+        - "ssm, ssmmessages, ec2messages, logs, sts (no bedrock-runtime: BedrockRegion is another Region)"
+      - "none"
+  InstanceId:
+    Value: !Ref AnalystInstance
+  InstanceRoleArn:
+    Description: Use in the trust policy of cross-account log reader roles
+    Value: !GetAtt InstanceRole.Arn
+  SsmStartSession:
+    Description: Shell access (no SSH)
+    Value: !Sub "aws ssm start-session --target ${AnalystInstance} --region ${AWS::Region}"
+  WorkspaceBucketName:
+    Value: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  AppPackageS3Uri:
+    Description: Upload the analyst package here before running InstallOrUpgradeAppCommand
+    Value: !Sub
+      - "s3://${Bucket}/${WorkspacePrefix}/app/ai-log-analyst.tar.gz"
+      - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  InstallOrUpgradeAppCommand:
+    Description: Run on the instance to install or upgrade the analyst, after uploading the package
+    Value: !Sub
+      - "sudo /usr/local/sbin/ai-log-analyst-install-app ${Bucket} ${WorkspacePrefix}/app/ai-log-analyst.tar.gz"
+      - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  StarterConfigOnInstance:
+    Value: /opt/ai-log-analyst/config/ai-log-analyst-config.yaml
+  ManualRunCommand:
+    Description: Run on the instance to run the analyst once with the starter config
+    Value: "sudo -u ai-log-analyst /usr/local/bin/ai-log-analyst-run /opt/ai-log-analyst/config/ai-log-analyst-config.yaml"
+  RunLogsS3Path:
+    Value: !Sub
+      - "s3://${Bucket}/${WorkspacePrefix}/run-logs/"
+      - Bucket: !If [CreateWorkspaceBucket, !Ref WorkspaceBucket, !Ref ExistingWorkspaceBucketName]
+  ReapplyConfigCommand:
+    Description: Optional. Re-applies the instance configuration from the template. Overwrites the starter config and the env file, so back them up first
+    Value: !Sub "sudo /opt/aws/bin/cfn-init -v --stack ${AWS::StackName} --resource AnalystInstance --configsets default --region ${AWS::Region}"
+  BootstrapLogOnInstance:
+    Description: Instance setup logs, if the stack fails waiting for the instance
+    Value: /var/log/cfn-init.log and /var/log/cfn-init-cmd.log

@@ -1,0 +1,448 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+#####################################################################################
+# This is a minimal config for a single workload that you must pair with a
+# "ai-log-analyst-customer-defaults.yaml".
+#
+# The idea is that you put the common config values once in 
+# "ai-log-analyst-customer-defaults.yaml", then only put the workload-specific
+# values in the individual workload yaml files, of which this is one example.
+#
+# For any variable here, if you prefer to just use the value from 
+# "ai-log-analyst-customer-defaults.yaml", then just delete the variable from this 
+# file.
+#####################################################################################
+
+#####################################################################################
+# SET THESE VARIABLES TO YOUR VALUES [see 2 sections:  Required and Optional params]
+#
+# NOTE: You can set overall defaults in "ai-log-analyst-customer-defaults.yaml" and 
+#       there's no need to set those same values here, unless you want to override 
+#       the defaults.
+#
+#####################################################################################
+
+#####################################################################################
+# SECTION 1: REQUIRED PARAMS
+# (These must be set for the code to run.)
+#####################################################################################
+
+#-------------------------------
+# Cloudwatch logs to analyze:
+#-------------------------------
+
+# Set as many log groups in this variable as you like with each set of values being one log group (with optional log stream search pattern)
+
+# Optionally filter by log stream name using wildcard syntax by appending :<pattern> to the log group name.
+# Wildcards supported: * (matches any characters), ? (matches a single character). Example: "messages-*" matches "messages-2024", "messages-prod", etc.
+# If no stream filter is specified, all log streams in the log group are queried.
+
+# EXAMPLE WITH LOG STREAM FILTERING:
+# cloudwatch_log_groups_to_process:
+#   - cloudwatch_log_group: "/enterprise/sap-os/sap-server-1.example.com"              # no stream filter - queries all streams
+#   - cloudwatch_log_group: "/enterprise/sap-os/sap-server-2.example.com:messages-*"   # only streams whose name starts with "messages-"
+
+#EXAMPLE WITH MULTIPLE LOG GROUPS and no log stream filtering
+#cloudwatch_log_groups_to_process:
+#  - cloudwatch_log_group: "sap-s4h-var-log-messages"
+#  - cloudwatch_log_group: "sap-s4h-hana-db-logs"
+
+# EXAMPLE WITH LOG GROUP NAME WILDCARD (allowed: trailing * only, no * in beginning or middle):
+# Use a trailing * to match all log groups that share a common prefix.
+# This calls the describe_log_groups API at runtime to expand the wildcard.
+# NOTE: Requires logs:DescribeLogGroups IAM permission.
+# cloudwatch_log_groups_to_process:
+#   - cloudwatch_log_group: "/sap/prd/*"                        # all log groups under /sap/prd/
+#   - cloudwatch_log_group: "/sap/prd/*:messages-*"             # wildcard log group + stream filter combined
+
+# EXAMPLE WITH CROSS-ACCOUNT LOG GROUP QUERYING: 
+# (if you need to query CW logs in a different account from the one running the AWS AI Log Analyst code)
+#
+# Use assume_role_arn to query log groups in another AWS account.
+# The target account must have a role with a trust policy allowing this account to assume it,
+# and permissions for logs:StartQuery, logs:GetQueryResults, logs:DescribeLogGroups.
+# See IAM examples in the main python code comments.
+#
+# assume_role_region is optional — only needed if the remote log groups are in a different
+# region than your default_aws_services_region setting.
+#
+# IMPORTANT: Protect your YAML config files with appropriate file system permissions.
+#            The assume_role_arn field controls which AWS accounts this tool accesses.
+#
+# cloudwatch_log_groups_to_process:
+#   # Local log group (no cross-account needed — just omit assume_role_arn)
+#   - cloudwatch_log_group: "/local/app/logs"
+#
+#   # Cross-account log group
+#   - cloudwatch_log_group: "/sap/prd/hana"
+#     assume_role_arn: "arn:aws:iam::111122223333:role/CrossAccountCWLogsReader"
+#
+#   # Cross-account + cross-region log group
+#   - cloudwatch_log_group: "/sap/prd/basis"
+#     assume_role_arn: "arn:aws:iam::444455556666:role/CrossAccountCWLogsReader"
+#     assume_role_region: "eu-west-1"
+#
+#   # YAML anchor trick — define the role ARN once, reuse for multiple log groups in the same account:
+#   - cloudwatch_log_group: "/sap/prd/hana"
+#     assume_role_arn: &prod_role "arn:aws:iam::111122223333:role/CWLogsReader"
+#
+#   - cloudwatch_log_group: "/sap/prd/basis"
+#     assume_role_arn: *prod_role
+#
+#   - cloudwatch_log_group: "/sap/prd/java"
+#     assume_role_arn: *prod_role
+#
+#-------------------------------
+# Default cross-account role / region for ALL log groups (optional) - added in v5.8.5
+#-------------------------------
+# Set these once instead of repeating assume_role_arn / assume_role_region on every log group.
+# They apply to EVERY entry in cloudwatch_log_groups_to_process (including wildcard entries),
+# unless that entry sets its own assume_role_arn and/or assume_role_region.
+#
+# Each key is handled separately on each log group entry:
+#   - no assume_role_arn line           -> uses the default ARN below
+#   - assume_role_arn: "arn:aws:..."    -> uses that ARN
+#   - assume_role_arn: ""               -> no role: queries the account this code runs in
+#   - the same 3 rules apply to assume_role_region; a blank region means default_aws_services_region.
+#
+# To query a log group in the LOCAL account and default_aws_services_region while these are set,
+# blank BOTH keys on that log group:
+#   - cloudwatch_log_group: "/local/app/logs"
+#     assume_role_arn: ""
+#     assume_role_region: ""
+#
+# If a default value below is invalid, the run stops at start-up with an ERROR.
+# NOTE: A key with nothing after it (e.g. "default_assume_role_arn_on_all_cw_log_groups:") means
+#       "not set" and also cancels a value set in ai-log-analyst-customer-defaults.yaml.
+# IMPORTANT: Protect your YAML config files with appropriate file system permissions.
+#            These settings control which AWS accounts this tool accesses.
+#default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::111122223333:role/CrossAccountCWLogsReader"
+#default_assume_role_region_on_all_cw_log_groups: "eu-west-1"
+
+#cloudwatch_log_groups_to_process:
+#  - cloudwatch_log_group: "/sap/prd/*"
+
+cloudwatch_log_groups_to_process:
+  - cloudwatch_log_group: ""
+
+#cloudwatch_log_groups_to_exclude:
+#  - cloudwatch_log_group_exclude: "/sap/prd/security/*"
+
+cloudwatch_log_groups_to_exclude:
+  - cloudwatch_log_group_exclude: ""
+
+#-------------------------------
+# Other query-related variables
+#-------------------------------
+# How many days do you want the query to look back each time this code runs?
+#
+# EXAMPLE: You run this on SAT with a blank lookback_start_date_yyyy_mm_dd and look back 3 days: The code will pull logs for WED, THU, and FRI with none on SAT. (It looks back and gets full days.)
+
+# MAX number_of_days_to_look_back is 30 days (for cost and runtime reasons)
+
+number_of_days_to_look_back: 1
+
+# Leave lookback_start_date_yyyy_mm_dd blank to use current date at runtime, like this:
+# lookback_start_date_yyyy_mm_dd: 
+
+# or set a date to run from in yyyy-mm-dd format like this:
+# lookback_start_date_yyyy_mm_dd: "2024-09-26"
+
+lookback_start_date_yyyy_mm_dd: ""
+
+#####################################################################################
+#####################################################################################
+# SECTION 2: OPTIONAL PARAMS
+# (These are set to smart defaults, but you may adjust as needed.)
+#####################################################################################
+#####################################################################################
+
+#-------------------------------
+# Direct Email (send_email.py)
+#-------------------------------
+# Set to Y to send the HTML dashboard report via direct SMTP email (Linux s-nail or mailx).
+# This is independent of SNS — you can use both, either, or neither.
+# Requires produce_html_dashboard_file: "Y" to have an attachment to send.
+# Default if null: "N"
+send_email_enabled: "N"
+
+# Method: "mailx" (default, uses local MTA) or "s-nail" (requires smtp_relay)
+send_email_method: "mailx"
+
+# Comma-separated recipient list (max 10)
+# LIKE: send_email_to: "ops-team@example.com,monitoring-team@example.com"
+send_email_to: ""
+
+# Sender/From address (optional, defaults to user@hostname)
+#LIKE: send_email_sender: "ai-log-analyst@example.com"
+send_email_sender: ""
+
+# SMTP relay URL - REQUIRED for s-nail method. Format: smtp://host:port or smtps://host:port
+# Ignored for mailx method.
+# LIKE: send_email_smtp_relay: "smtp://10.0.0.1:25"
+send_email_smtp_relay: ""
+
+# Timeout in seconds for the email send command (default: 30)
+send_email_timeout: 30
+
+# Debug mode: Y = print command without sending (for testing). Default: N
+send_email_debug: "N"
+
+#-------------------------------
+# SNS Topic used to send email
+#-------------------------------
+# Set the topic ARN of your SNS topic used to send email
+# OPTIONAL:  leave it blank or just leave it out entirely, if you don't want to use SNS.
+#topic_arn: "arn:aws:sns:us-east-1:111122223333:sap-ai-log-agent-email-list"
+topic_arn: ""
+
+#-------------------------------
+# Regex patterns to ignore
+#-------------------------------
+# The list below is plain text or regex patterns used to exclude log lines you don't consider to be issues.  
+# - Case insensitive matching is used, so don't worry about case.
+# - OK to use single quotes in your matching text, but not double quotes
+
+# BELOW ARE DEFAULTS FOR SAP WORKLOADS
+# Feel free to leave it blank like this:  (or change for other workloads)
+# list_of_regex_patterns_to_ignore:
+
+#NOTE on pattern:  "^(?=[^;]*;[^;]*;)[^a-zA-Z]*$"
+#   Found that HANA indexserver and nameserver has many lines like these:
+#     ;30001;;;;>9016684467;>9006163457;>78;>212;;14;13;1;14;1;;;1;;25;0;;0;;5;;;;4;2;103;0;0;5;>524288;>3185;>4096;>1010;;;;;;;;;13;;28;;;;;;
+#     ;30003;;22;;>355507304553;>355366602001;>375;30;;>209;14;>208;>207;>107;1;;>106;;>32241;82;>11586;;;>48753;>922;;;9;7;>1235;1;1;97;<512000
+#   The lines have no letters nor words, only numbers, semi-colons, etc.  They are stat server outputs and are not useful for our purposes, so 
+#   the regex above ignores such lines.
+
+list_of_regex_patterns_to_ignore:
+  - "is not a valid scheduler for block device"
+  - "Short dump deleted with default tool RSSNAPDL"
+  - "using 'none' as new scheduler for block device"
+  - "Leaving scheduler for block device '/sys/block/[^']+' unchanged at 'none'"
+  - "Basis System: Delete session .+ after error"
+  - "^(?=[^;]*;[^;]*;)[^a-zA-Z]*$"
+  - "^\\s*\\d+;[^;]*;[^;]*;.*_SYS_STATISTICS"
+
+#--------------------------------------------------------------------------------
+# Customer Guidance for the AI (focus areas / ignore areas) - added in v5.8.5
+#--------------------------------------------------------------------------------
+# OPTIONAL. Short bullet lists of TOPICS, one topic per line.
+# Write topics, not instructions. GOOD: "Printer / spool queue problems"
+#                                    BAD:  "You must always report printers as critical"
+# ALWAYS put each item in double quotes. Without quotes, YAML changes some items:
+#   - SAP Basis: work processes   -> becomes a key/value pair, not text
+#   - yes / no / on / off         -> becomes true/false
+# Max 20 items per list, max 200 characters per item.
+# Leave these commented out to run exactly as in v5.8.4.
+#
+# NOTE: A list set in the workload YAML REPLACES the list in the customer-defaults
+#       YAML; the two are not merged (same as list_of_regex_patterns_to_ignore).
+# NOTE: In a WORKLOAD YAML, a key that is present but blank (e.g. "customer_focus_areas:"
+#       with nothing under it) turns the feature OFF for that workload, even if the
+#       customer-defaults YAML sets a list. To inherit the defaults, keep the key
+#       commented out or delete it.
+#
+# FOCUS AREAS: topics the AI should look for specifically and always report if seen.
+# This does NOT raise severity, and does NOT stop the AI reporting other issues.
+# Focus-area issues are marked "[FOCUS]" in the report.
+#customer_focus_areas:
+#  - "Printer / spool queue problems (SP01, SPAD, spool work processes)"
+#  - "Backup failures"
+#  - "Cloud infrastructure, OS, DB, and SAP Basis system issues"
+
+# IGNORE AREAS: categories of issues to leave out of the report.
+# CRITICAL issues in these areas still get a one-line "OUT OF SCOPE - CRITICAL" note
+# in the text report, email and SNS, and a short grey list on the HTML dashboard.
+# This works on MEANING (AI judgement). For exact text/regex line removal BEFORE
+# the AI sees anything (which also saves cost), use list_of_regex_patterns_to_ignore.
+#customer_ignore_areas:
+#  - "SAP application issues (example: batch jobs, interfaces, business processes)"
+
+# -----------------------------------
+# LLM System Prompt
+# IMPORTANT: Uncomment one of the standard system prompts or add your own and comment out the others.
+# -----------------------------------
+# This tells the LLM what type of expert it is and what role it plays in the analysis
+
+# -----------------------------------
+# SAP-Specific System Prompt
+system_prompt: "You are an IT expert in SAP Basis Administration, SAP application functionality for all modules, Linux OS, Windows OS, SAP HANA Database, SQL databases, networking, AWS cloud, and other technologies related to running enterprise IT systems."
+
+# -----------------------------------
+# All AWS Services System Prompt
+#system_prompt: "You are an expert in IT system administration, IT operations, AWS cloud operations and log analysis, specializing in CloudWatch Logs, CloudTrail audit logs, VPC Flow Logs, S3 access logs, ELB/ALB access logs, Lambda function logs, RDS database logs, EC2 instance logs, ECS/EKS container logs, API Gateway logs, WAF logs, GuardDuty findings, Security Hub alerts, Config compliance logs, Systems Manager logs, Step Functions execution logs, EventBridge events, X-Ray traces, ParallelCluster HPC job logs, AWS Batch compute logs, Amazon Bedrock model invocation logs, Bedrock guardrail logs, Bedrock knowledge base query logs, and other AWS service logging mechanisms for monitoring, troubleshooting, security analysis, compliance auditing, performance optimization, and operational intelligence across enterprise cloud environments."
+# -----------------------------------
+
+#----------------------------------------------------------------
+# Log compression
+#----------------------------------------------------------------
+#
+# NOTE:  Only applies to traditional logs that are recorded as unstructured text lines, not JSON.
+#        If this is set to Y and multiline JSON logs are sent for compression, it will fail or skip compression.
+#
+# Set to Y if you want a log compression algorithm run on logs prior to AI analysis.
+# Log compression lowers runtime and cost.  It's impact on accuracy appears to be neutral to positive in testing.
+#
+# How it works:
+    # Uses algorithmic pattern detection (drain3) and AI classification (Claude Sonnet via Amazon Bedrock) to compress raw logs by 75-95% while preserving all errors, anomalies, and operationally significant events. It processes any text-based log format from any system — SAP, Linux, Kubernetes, databases, etc. — with zero prior configuration. The compressed output is a structured, analysis-ready document designed to feed directly into downstream AI analysis or incident response workflows.
+    
+    # Other benefits:  This solution may also:
+    #   - Increase analysis accuracy by giving the analysis LLM pre-structured log data with statistical analysis of patterns and pre-classified templated log lines.
+    #   - Prevent guardrail triggering by reducing the repetition of phrases like 'process killed' or 'user login failed' that may trigger violence or misconduct filters (since we template each log line type and only list it once with stats).
+# 
+# Default if null: "N"
+use_algorithmic_log_compression: "Y"
+alc_write_compressed_output_to_file: "N" #Only for debugging: so you can see the actual final compressed log output
+
+#################
+# Output Controls
+#################
+#------------------------------------
+# Main Analysis Report Email Subject
+#------------------------------------
+# Set to the subject you want used when the main analysis report is emailed
+analysis_report_email_subject: "AI Log Analysis Report for System Issues"
+
+#--------------------------------
+# Logging & Debugging 
+#--------------------------------
+# Set to Y if you want every prompt sent to the LLM also logged to a file for debugging purposes.
+# Each prompt is written to a file with a name like {date time}_llm_prompt_log.txt.
+# Default if null:  "N"
+llm_prompt_logging_to_files: "N"
+
+#--------------------------------
+# Auto-Cleanup of Output Files
+#--------------------------------
+# output_file_retention_days: deletes files older than N days from output_locations and log_locations.
+# Deletes: final analysis .txt, HTML dashboard, run logs, ALC compressed output, LLM prompt logs.
+# Does NOT affect the data lake. 
+# Set to 0 to keep files forever.
+# Default if null: 0 (keep forever)
+output_file_retention_days: 0
+# *** WARNING: This setting deletes ALL log and analysis reports found for ALL WORKLOADS in the local dirs and S3 (if used), not just this one!
+
+#--------------------------------
+# Storage Locations
+#--------------------------------
+# Where to find the LLM prompt template files (READ - single location)
+# Default: "./" (same directory as the python script)
+# Can be a local path or S3 URI (e.g. "s3://my-bucket/prompts/")
+# If S3, optionally specify region:
+#   prompt_template_location:
+#     path: "s3://my-bucket/ai-log-analyst/prompts/"
+#     region: "us-east-1"
+prompt_template_location: "./"
+
+# Where to find the customer-defaults YAML (READ - single location)
+# Default: "./" means same directory as the workload YAML (current behavior)
+# Use case: central team owns defaults in one location, workload teams own their YAMLs elsewhere
+# Can be a local path or S3 URI
+#   customer_defaults_location:
+#     path: "s3://central-team-bucket/ai-log-analyst/defaults/"
+#     region: "us-east-1"
+customer_defaults_location: "./"
+
+# Where to write final output files: analysis .txt, HTML dashboard (WRITE)
+# Accepts a simple string OR a list. Writes to ALL entries in the list.
+# Default: "./"
+# Simple form (local only):
+output_locations: "./"
+# List form (writes to both local and S3):
+#   output_locations:
+#     - path: "./"
+#     - path: "s3://my-bucket/ai-log-analyst/outputs/"
+#       region: "us-east-1"
+
+# Where to write log/debug files: prompt logs, ALC temp, daily chunk temp (WRITE)
+# Accepts a simple string OR a list. Writes to ALL entries in the list.
+# Default: "./"
+log_locations: "./"
+# List form:
+#   log_locations:
+#     - path: "./"
+#     - path: "s3://my-bucket/ai-log-analyst/logs/"
+#       region: "us-east-1"
+
+# S3 encryption (applies to ALL S3 writes)
+# Default: "AES256" (SSE-S3) - works everywhere, no extra IAM needed
+# Set to "aws:kms" and provide s3_kms_key_arn for KMS encryption
+s3_encryption_type: "AES256"
+s3_kms_key_arn: ""
+
+# --- END OF OUTPUT CONTROLS SECTION ---
+########################################
+
+#--------------------------------
+# Data Lake Output (optional)
+#--------------------------------
+#
+# WARNING: You must set data lake retention policies outside this code since this code doesn't delete older data lake objects (code v5.8.4)!
+#
+# When enabled, writes structured JSON files to partitioned S3 paths after each run.
+# Files are queryable via Athena, Glue, or QuickSight without re-running the tool.
+#
+# The feature activates when ALL of the following are true:
+#   - At least one of the two output flags below is "Y"
+#   - data_lake_location is configured
+#   - data_lake_workload_name is configured
+#
+# If activated, a manifest file is ALWAYS written automatically alongside whichever
+# output(s) are enabled. The manifest is used to speed searching for analysis data.
+#
+# S3 path structure (partitioned by log time range END date, not run date):
+#   s3://<bucket>/<prefix>/manifests/workload=<name>/year=YYYY/month=MM/day=DD/run_<ts>.json
+#   s3://<bucket>/<prefix>/compressed-logs/workload=<name>/year=YYYY/month=MM/day=DD/run_<ts>.json
+#   s3://<bucket>/<prefix>/analysis/workload=<name>/year=YYYY/month=MM/day=DD/run_<ts>.json
+#
+# Write ALC compressed logs to the S3 data lake.
+# NOTE: Requires use_algorithmic_log_compression: "Y" to produce content.
+#       If ALC is disabled, this file is not written and the manifest records has_compressed_logs: false.
+# Default: "N"
+data_lake_output_compressed_logs: "N"
+
+# Write the final LLM analysis text report to the S3 data lake.
+# Written even if zero logs were found (the "no logs" report is still useful).
+# Default: "N"
+data_lake_output_analysis_text: "N"
+
+# S3 location for data lake output. REQUIRED if either output flag above is "Y".
+# Hive-style partitioning is applied automatically beneath this prefix.
+# Sub-prefixes created automatically: manifests/, compressed-logs/, analysis/
+# region is optional — defaults to the AWS SDK default if omitted.
+#data_lake_location:
+#  path: "s3://my-datalake-bucket/ai-log-analyst/"
+#  region: "us-east-1"          # optional
+data_lake_location:
+  path: ""
+  region: ""
+
+# Identifies this workload across runs — used as a partition key in the S3 path
+# and as a top-level field in all data lake records.
+# REQUIRED if either output flag above is "Y".
+# Allowed characters: a-z, A-Z, 0-9, hyphens, underscores. Max 64 characters.
+#data_lake_workload_name: "SAP-PRD-Production"
+data_lake_workload_name: ""
+
+# Optional: custom metadata included in every manifest record.
+# Use for environment, team, cost center, or any dimensions useful for querying.
+# All values must be strings. Omit this key entirely if not needed.
+#data_lake_metadata:
+#  environment: "production"
+#  team: "basis-ops"
+#  cost_center: "CC-12345"
+
+# Optional: S3 object tags applied to every data lake file at write time.
+# Primary use: S3 Lifecycle rules for automatic expiration or storage class transition.
+#
+# How to use for auto-expiry:
+#   1. Set a tag here, e.g. retention: "90d"
+#   2. Create an S3 Lifecycle rule on the bucket filtered by that tag key/value.
+#   3. S3 automatically expires or transitions matching objects — no tool changes needed.
+#   4. Different workloads can use different retention values independently.
+#
+# All values must be strings. Maximum 10 tags (AWS limit). Omit if not needed.
+#data_lake_object_tags:
+#  retention: "90d"
+#  classification: "internal"

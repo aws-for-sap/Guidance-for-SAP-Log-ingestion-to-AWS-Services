@@ -1,0 +1,27 @@
+# Python caches and test output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environment
+.venv/
+
+# Archives (local packaging output)
+*.gz
+*.tgz
+*.tar
+
+# Local run output (reports, run logs, debug files)
+ai_log_analyst_*_RUN_*.txt
+ai_log_analyst_*_RUN_*.html
+*_llm_prompt_log.txt
+/output/
+/log/
+/run/
+
+# Local workload configs (keep the shipped samples and customer defaults)
+/config/
+*.bak
+
+# Holmes scanner local state (holds local paths)
+.holmes/

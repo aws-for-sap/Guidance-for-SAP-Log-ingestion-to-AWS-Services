@@ -1,0 +1,33 @@
+# Local development folder (not part of the repository)
+/DEV-ONLY-NO-DEPLOY/
+
+# Local settings (copy .env.example to .env)
+.env
+.env.*
+!.env.example
+.kiro/
+
+# Python caches and test output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environment
+.venv/
+venv/
+
+# Local catalog, message index and tool-call log (they hold log data)
+index_cache*/
+/logs/
+
+# Archives (local packaging output)
+*.gz
+*.tgz
+*.tar
+*.zip
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

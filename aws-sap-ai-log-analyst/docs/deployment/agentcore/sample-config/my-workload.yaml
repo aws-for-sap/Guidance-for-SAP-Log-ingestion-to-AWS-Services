@@ -1,0 +1,73 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+#####################################################################################
+# my-workload.yaml  —  SAMPLE workload config for the AgentCore (us-east-1) PoC
+#
+# Lives in S3:   s3://<BUCKET>/ai-log-analyst/config/my-workload.yaml
+# Invoked as:    payload {"config":"s3://<BUCKET>/ai-log-analyst/config/my-workload.yaml"}
+#
+# Only the per-workload values live here; shared values come from
+# ai-log-analyst-customer-defaults.yaml. A key present here WINS over the defaults
+# file (a present-but-blank key still wins and takes the code default).
+#####################################################################################
+
+# ---- REQUIRED: point explicitly at the defaults file in S3 -----------------------
+# (For s3:// configs the "same folder" auto-discovery is untested/expected to fail,
+#  so this MUST be set explicitly.)
+customer_defaults_location: "s3://<BUCKET>/ai-log-analyst/config/"
+
+# ---- Outputs + run log -> S3 -----------------------------------------------------
+output_locations: "s3://<BUCKET>/ai-log-analyst/output/"
+# log_locations: keep a LOCAL dir alongside S3 so the run log is COMPLETE (pre+post
+# config). The core assembles the log from the local file and uploads it to S3; with
+# S3-only + cwd=run/, pre-config lines can be lost. Use a /tmp path: it's always
+# writable and PATH-INDEPENDENT (works for both build paths), and the core auto-
+# creates it (os.makedirs in validate_storage_locations). See docs/deployment/agentcore/README.md.
+# [VERIFY] multi-location syntax in your core version (list vs comma-separated).
+log_locations:
+  - "/tmp/ai-log-analyst/log"
+  - "s3://<BUCKET>/ai-log-analyst/log/"
+
+# ---- Prompts: handled by the wrapper (leave UNSET) -------------------------------
+# The wrapper stages the 3 prompt files into the run's working dir, and the core's
+# default prompt_template_location='./' finds them there. This is path-independent
+# (works for both the hand-written Dockerfile and the Starter Toolkit image), so do
+# NOT set an absolute prompt path here. Only set it if you deliberately point the
+# core at a fixed in-image prompt dir instead of the wrapper-staged copies.
+# prompt_template_location: "/opt/ai-log-analyst/app/"
+
+# ---- Log groups to analyze (CROSS-ACCOUNT reader role covers them all) -----------
+# Reader role is assumed by the runtime execution role (R1). One ARN covers every
+# group below (v5.8.5). Replace <SOURCE_ACCT> with the real source account.
+default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::<SOURCE_ACCT>:role/ai-log-analyst-cw-reader"
+# default_assume_role_region_on_all_cw_log_groups: ""   # blank = us-east-1
+
+cloudwatch_log_groups_to_process:
+  - cloudwatch_log_group: "/enterprise/sap-os/sap-app-1.example.com:messages-*"
+  - cloudwatch_log_group: "/enterprise/sap-os/sap-hana-1.example.com"
+  # Trailing-wildcard example (expands via DescribeLogGroups at runtime):
+  # - cloudwatch_log_group: "/sap/prd/*"
+
+# Optional exclusions (exact name or trailing *):
+# cloudwatch_log_groups_to_exclude:
+#   - cloudwatch_log_group_exclude: "/sap/prd/security/*"
+
+# ---- Time window -----------------------------------------------------------------
+# Look-back mode: analyze the previous N whole UTC days. 1 = yesterday (daily cron).
+# For an incident, omit this and pass --starttime/--endtime in the invoke payload.
+number_of_days_to_look_back: 1
+# lookback_start_date_yyyy_mm_dd: ""     # blank = today (UTC)
+
+# ---- Regions / model inherited from customer-defaults.yaml -----------------------
+# (set here only to override)
+
+# ---- Customer guidance for the AI (optional; see README.md) -----------------
+# customer_focus_areas:
+#   - "Backup failures"
+#   - "Cloud infrastructure, OS, DB, and SAP Basis system issues"
+# customer_ignore_areas:
+#   - "SAP application issues (example: batch jobs, interfaces, business processes)"
+
+# ---- Notifications: inherit from defaults (SNS off unless topic_arn set there) ---
+# topic_arn: "arn:aws:sns:us-east-1:<HOST_ACCT>:ai-log-analyst-reports"

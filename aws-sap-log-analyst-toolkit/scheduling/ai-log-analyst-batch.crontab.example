@@ -1,0 +1,24 @@
+# Example crontab for the app user (ai-log-analyst). Install with:
+#   sudo crontab -u ai-log-analyst ai-log-analyst-batch.crontab.example
+# That REPLACES the user's whole crontab. To keep existing entries, add these
+# lines with: sudo crontab -u ai-log-analyst -e
+# Times are the host clock. The analysis window is always UTC.
+#
+# Two batches over the same systems with different scope, for example a full SAP
+# report for the Basis team and an OS/cluster-only report for the infrastructure
+# team. The systems in each batch are the workload configs named in its .list
+# file, one per line; each config's cloudwatch_log_groups_to_process sets which
+# log groups of that system are analyzed. See README.md, "Choose the systems in
+# a run".
+#
+# Both batches share one lock. Start the second one after the first normally
+# finishes; AILOG_LOCK_WAIT makes it wait (here up to 90 minutes) rather than
+# skip the day if the first one overruns.
+
+# Monday 01:00: the last 3 days (Friday to Sunday)
+0 1 * * 1   /usr/local/bin/ai-log-analyst-run-batch --days 3 --list /opt/ai-log-analyst/config/sap-full.list >/dev/null 2>&1
+0 9 * * 1   AILOG_LOCK_WAIT=5400 /usr/local/bin/ai-log-analyst-run-batch --days 3 --list /opt/ai-log-analyst/config/os-cluster.list >/dev/null 2>&1
+
+# Tuesday to Friday 01:00: yesterday only
+0 1 * * 2-5 /usr/local/bin/ai-log-analyst-run-batch --days 1 --list /opt/ai-log-analyst/config/sap-full.list >/dev/null 2>&1
+0 9 * * 2-5 AILOG_LOCK_WAIT=5400 /usr/local/bin/ai-log-analyst-run-batch --days 1 --list /opt/ai-log-analyst/config/os-cluster.list >/dev/null 2>&1

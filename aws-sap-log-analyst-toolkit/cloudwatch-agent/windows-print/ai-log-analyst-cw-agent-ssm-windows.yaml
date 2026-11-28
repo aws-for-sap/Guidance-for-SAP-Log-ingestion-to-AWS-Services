@@ -1,0 +1,1368 @@
+# GENERATED FILE - DO NOT EDIT. Upload THIS file to CloudFormation.
+# Source: source/ai-log-analyst-cw-agent-ssm-windows.src.yaml (sha256 223D5014B09D49668DA309F37B799531A75969FFC2D64EBE4DD52862F2E3EEDA)
+# Build : python source/build-windows-template.py   (verify: --check)
+# PowerShell comments, indentation and blank lines are stripped and parameter descriptions
+# shortened to fit the SSM 64 KiB document limit; behaviour is identical (check-ps-equivalence.ps1).
+# Never upload source/*.src.yaml: it exceeds the limit.
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: MIT-0
+
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  SSM Command Document for deploying CloudWatch Agent log configuration on
+  Windows Server 2022 hosts (SAP EHS WWI document hosts and Windows print
+  servers) for the
+  AI Log Analyst solution. Windows counterpart to
+  ai-log-analyst-cw-agent-ssm.yaml; deploys a separately named document so the
+  two coexist in one account and Region.
+
+Resources:
+  DeployCWAgentLogConfigWindows:
+    Type: 'AWS::SSM::Document'
+    Properties:
+      Name: AILogAnalyst-DeployCWAgentConfig-Windows
+      DocumentFormat: YAML
+      DocumentType: Command
+      UpdateMethod: Replace
+      TargetType: /AWS::EC2::Instance
+      Content:
+        schemaVersion: '2.2'
+        description: >
+          Deploy CloudWatch Agent JSON configuration for AI Log Analyst on
+          Windows Server 2022. Two roles via WorkloadType: wwi (SAP EHS WWI
+          document generation hosts) and print (Windows print servers).
+          Collects Windows event channels, WWI file traces, the E/W lines of
+          WWI request trace (.err) files and printer status, following the
+          /sap/{component}/{env}/{layer}/{log-name} naming convention.
+          Configures the agent; it does not install it.
+        parameters:
+          WorkloadType:
+            type: String
+            description: 'wwi = WWI document host; print = Windows print server. Sets /sap/<ns>/<env>/.'
+            default: 'wwi'
+            allowedValues:
+              - 'wwi'
+              - 'print'
+          WorkloadEnvironment:
+            type: String
+            description: 'Environment token in the log-group path, for example dev or prd.'
+            default: 'prd'
+            allowedValues:
+              - 'sbx'
+              - 'dev'
+              - 'pp'
+              - 'prd'
+          ApplyMode:
+            type: String
+            description: 'append (default) adds our config beside existing ones; replace supersedes all.'
+            default: 'append'
+            allowedValues:
+              - 'append'
+              - 'replace'
+          WWIBaseDir:
+            type: String
+            description: 'WWI install root (dev_rfc.log, TEMP). Ignored when WorkloadType=print.'
+            default: 'E:\WWI'
+            allowedPattern: '^[A-Za-z]:\\[A-Za-z0-9 _\.\-\\]*$'
+          SpoolErrorCollection:
+            type: String
+            description: 'harvester (default) task; glob = TEST ONLY wildcard; none. wwi only.'
+            default: 'harvester'
+            allowedValues:
+              - 'harvester'
+              - 'glob'
+              - 'none'
+          SpoolHarvestIntervalMinutes:
+            type: String
+            description: 'Harvester task interval, minutes. Sets latency, not coverage.'
+            default: '5'
+            allowedPattern: '^(1|5|10|15)$'
+          DeployPrinterStatusCollector:
+            type: String
+            description: 'Deploy the printer-status collector task and tail its output.'
+            default: 'true'
+            allowedValues:
+              - 'true'
+              - 'false'
+          PrinterStatusIntervalMinutes:
+            type: String
+            description: 'Printer sampling interval, minutes. 15 recommended.'
+            default: '15'
+            allowedPattern: '^(5|10|15|30|60)$'
+          ExcludedPrinterNames:
+            type: String
+            description: 'Comma-separated printer names to skip. Exact, whole-name, case-insensitive.'
+            default: 'Microsoft Print to PDF,Microsoft XPS Document Writer,OneNote (Desktop)'
+            allowedPattern: '^[A-Za-z0-9 ,_\.\-&\(\)#/\+:]*$'
+          EnablePrintServiceChannels:
+            type: String
+            description: 'ONLY system change: enables PrintService Operational/Admin if disabled.'
+            default: 'true'
+            allowedValues:
+              - 'true'
+              - 'false'
+          CollectSystemEventLog:
+            type: String
+            description: 'Also collect the System event channel.'
+            default: 'true'
+            allowedValues:
+              - 'true'
+              - 'false'
+          EventLevels:
+            type: String
+            description: 'Event levels collected from every channel.'
+            default: 'ERROR,CRITICAL,WARNING'
+            allowedValues:
+              - 'ERROR,CRITICAL'
+              - 'ERROR,CRITICAL,WARNING'
+              - 'ERROR,CRITICAL,WARNING,INFORMATION'
+          CollectMetrics:
+            type: String
+            description: 'Emit the metrics section. Default false: the analyst reads logs only.'
+            default: 'false'
+            allowedValues:
+              - 'true'
+              - 'false'
+          BackupExistingConfig:
+            type: String
+            description: 'Back up existing agent config files first. Used by replace-mode rollback.'
+            default: 'true'
+            allowedValues:
+              - 'true'
+              - 'false'
+          CollectAgentLog:
+            type: String
+            description: 'Default false. true back-fills the WHOLE existing agent log, stamped at ingest.'
+            default: 'false'
+            allowedValues:
+              - 'true'
+              - 'false'
+          SpoolLineFilter:
+            type: String
+            description: 'errors (default) ships non-I trace lines; all ships whole failing traces.'
+            default: 'errors'
+            allowedValues:
+              - 'errors'
+              - 'all'
+        mainSteps:
+          - name: DeployCWAgentConfigWindows
+            action: 'aws:runPowerShellScript'
+            precondition:
+              StringEquals:
+                - platformType
+                - Windows
+            inputs:
+              timeoutSeconds: 600
+              runCommand:
+                - |
+                  # >>> BEGIN PARAMS
+                  $ErrorActionPreference = 'Stop'
+                  $WorkloadType                 = '{{ WorkloadType }}'
+                  $WorkloadEnvironment          = '{{ WorkloadEnvironment }}'
+                  $ApplyMode                    = '{{ ApplyMode }}'
+                  $WWIBaseDir                   = '{{ WWIBaseDir }}'
+                  $SpoolErrorCollection         = '{{ SpoolErrorCollection }}'
+                  $SpoolHarvestIntervalMinutes  = '{{ SpoolHarvestIntervalMinutes }}'
+                  $DeployPrinterStatusCollector = '{{ DeployPrinterStatusCollector }}'
+                  $PrinterStatusIntervalMinutes = '{{ PrinterStatusIntervalMinutes }}'
+                  $ExcludedPrinterNames         = '{{ ExcludedPrinterNames }}'
+                  $EnablePrintServiceChannels   = '{{ EnablePrintServiceChannels }}'
+                  $CollectSystemEventLog        = '{{ CollectSystemEventLog }}'
+                  $EventLevels                  = '{{ EventLevels }}'
+                  $CollectMetrics               = '{{ CollectMetrics }}'
+                  $BackupExistingConfig         = '{{ BackupExistingConfig }}'
+                  $CollectAgentLog              = '{{ CollectAgentLog }}'
+                  $SpoolLineFilter              = '{{ SpoolLineFilter }}'
+                  # <<< END PARAMS
+                  # >>> BEGIN CONST
+                  $cwAgentDir        = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent'
+                  $cwAgentDefaultConfig  = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent.json'
+                  $cwAgentToml           = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent.toml'
+                  $cwAgentYaml           = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent.yaml'
+                  $cwAgentEnvConfig      = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent\env-config.json'
+                  $cwAgentCommonConfig   = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent\common-config.toml'
+                  $ourConfigPath     = 'C:\ProgramData\AILogAnalyst\ailoganalyst-agent-config.json'
+                  $ourConfigBasename = 'ailoganalyst-agent-config.json'
+                  $appliedMarkerName = 'file_ailoganalyst-agent-config.json'
+                  $cwAgentConfigsDir = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent\Configs'
+                  $cwAgentLog        = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent\Logs\amazon-cloudwatch-agent.log'
+                  $cwAgentCtl        = 'C:\Program Files\Amazon\AmazonCloudWatchAgent\amazon-cloudwatch-agent-ctl.ps1'
+                  $collectorDir      = 'C:\ProgramData\AILogAnalyst'
+                  $printerScript     = 'C:\ProgramData\AILogAnalyst\Collect-PrinterStatus.ps1'
+                  $spoolScript       = 'C:\ProgramData\AILogAnalyst\Collect-WWISpoolErrors.ps1'
+                  $printerStatusLog  = 'C:\ProgramData\AILogAnalyst\printer-status.log'
+                  $spoolErrorsLog    = 'C:\ProgramData\AILogAnalyst\wwi-spool-errors.log'
+                  $collectorDiagLog  = 'C:\ProgramData\AILogAnalyst\collector.log'
+                  $taskPath          = '\AILogAnalyst\'
+                  $printerTaskName   = 'AILogAnalyst-PrinterStatus'
+                  $spoolTaskName     = 'AILogAnalyst-WWISpoolErrors'
+                  $psExe             = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+                  $utf8NoBom         = New-Object System.Text.UTF8Encoding $false
+                  $wwiBaseDir        = $WWIBaseDir.TrimEnd('\')
+                  # <<< END CONST
+                  # Region 1
+                  if ($WorkloadType -eq 'print') { $nsToken = 'print' } else { $nsToken = 'wwi' }
+                  $groupPrefix = '/sap/' + $nsToken + '/' + $WorkloadEnvironment
+                  Write-Output '============================================================'
+                  Write-Output 'AI Log Analyst - CW Agent Config Deployment (Windows)'
+                  Write-Output '============================================================'
+                  Write-Output ('Document                     : AILogAnalyst-DeployCWAgentConfig-Windows')
+                  Write-Output ('Host                         : ' + $env:COMPUTERNAME)
+                  Write-Output ('WorkloadType                 : ' + $WorkloadType)
+                  Write-Output ('WorkloadEnvironment          : ' + $WorkloadEnvironment)
+                  Write-Output ('ApplyMode                    : ' + $ApplyMode)
+                  Write-Output ('WWIBaseDir                   : ' + $WWIBaseDir)
+                  Write-Output ('SpoolErrorCollection         : ' + $SpoolErrorCollection)
+                  Write-Output ('SpoolHarvestIntervalMinutes  : ' + $SpoolHarvestIntervalMinutes)
+                  Write-Output ('DeployPrinterStatusCollector : ' + $DeployPrinterStatusCollector)
+                  Write-Output ('PrinterStatusIntervalMinutes : ' + $PrinterStatusIntervalMinutes)
+                  Write-Output ('ExcludedPrinterNames         : ' + $ExcludedPrinterNames)
+                  Write-Output ('EnablePrintServiceChannels   : ' + $EnablePrintServiceChannels)
+                  Write-Output ('CollectSystemEventLog        : ' + $CollectSystemEventLog)
+                  Write-Output ('EventLevels                  : ' + $EventLevels)
+                  Write-Output ('CollectMetrics               : ' + $CollectMetrics)
+                  Write-Output ('BackupExistingConfig         : ' + $BackupExistingConfig)
+                  Write-Output ('CollectAgentLog              : ' + $CollectAgentLog)
+                  Write-Output ('SpoolLineFilter              : ' + $SpoolLineFilter)
+                  Write-Output ('Config written               : ' + $ourConfigPath)
+                  Write-Output ('Log group prefix             : ' + $groupPrefix)
+                  Write-Output '============================================================'
+                  # Region 2
+                  if ($ApplyMode -eq 'replace') {
+                  Write-Output 'WARNING: ApplyMode=replace supersedes EVERY pre-existing CloudWatch agent configuration on this host, including one owned by another party. Region 3 lists what is there before anything changes. Use append unless the pre-flight has confirmed the host carries no configuration that matters.'
+                  }
+                  if ($WorkloadType -eq 'print') {
+                  if ($SpoolErrorCollection -ne 'none') {
+                  Write-Output 'WARNING: WorkloadType=print ignores SpoolErrorCollection, SpoolHarvestIntervalMinutes, SpoolLineFilter and WWIBaseDir. No WWI file tails will be configured.'
+                  }
+                  }
+                  if (($DeployPrinterStatusCollector -ne 'true') -and ($ExcludedPrinterNames.Trim().Length -gt 0)) {
+                  Write-Output 'INFO: ExcludedPrinterNames is inert because DeployPrinterStatusCollector=false.'
+                  }
+                  if ($WorkloadType -eq 'wwi') {
+                  if ($wwiBaseDir -ne $WWIBaseDir) {
+                  Write-Output ('INFO: WWIBaseDir normalised from ' + $WWIBaseDir + ' to ' + $wwiBaseDir + ' (a trailing backslash would be read as an escaped quote in the scheduled task argument).')
+                  }
+                  if (-not (Test-Path -LiteralPath $wwiBaseDir)) {
+                  Write-Output ('WARNING: WWIBaseDir does not exist on this host: ' + $wwiBaseDir)
+                  Write-Output 'WARNING: the rfc-trace file tail will match nothing until the path exists. Event-log and printer collection are unaffected.'
+                  } else {
+                  Write-Output ('OK: WWIBaseDir found: ' + $wwiBaseDir)
+                  $rfcPath = $wwiBaseDir + '\dev_rfc.log'
+                  if (Test-Path -LiteralPath $rfcPath) {
+                  Write-Output ('OK: found ' + $rfcPath)
+                  } else {
+                  Write-Output ('WARNING: not found (will be tailed when it appears): ' + $rfcPath)
+                  }
+                  }
+                  if ($SpoolErrorCollection -ne 'none') {
+                  $tempProbe = $wwiBaseDir + '\TEMP'
+                  if (Test-Path -LiteralPath $tempProbe) {
+                  $spoolDirCount = @(Get-ChildItem -LiteralPath $tempProbe -Directory -ErrorAction SilentlyContinue).Count
+                  Write-Output ('OK: ' + $tempProbe + ' found, spool directories: ' + $spoolDirCount)
+                  } else {
+                  Write-Output ('WARNING: spool directory not found: ' + $tempProbe)
+                  }
+                  }
+                  if ($SpoolErrorCollection -eq 'glob') {
+                  Write-Output 'WARNING: SpoolErrorCollection=glob is TEST ONLY. The agent documents that only the newest file matching a wildcard is pushed, so spool errors may be collected from one directory only, silently.'
+                  }
+                  }
+                  # Region 3
+                  Write-Output '--- Host probe ---'
+                  $osCaption = ''
+                  try {
+                  $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+                  $osCaption = [string]$osInfo.Caption + ' (' + [string]$osInfo.Version + ')'
+                  } catch {
+                  $osCaption = 'unknown'
+                  }
+                  Write-Output ('OS              : ' + $osCaption)
+                  Write-Output ('PowerShell      : ' + $PSVersionTable.PSVersion.ToString())
+                  $agentSvc = Get-Service -Name 'AmazonCloudWatchAgent' -ErrorAction SilentlyContinue
+                  if ($agentSvc) {
+                  Write-Output ('Agent service   : ' + $agentSvc.Status + ' (StartType ' + $agentSvc.StartType + ')')
+                  } else {
+                  Write-Output 'Agent service   : NOT REGISTERED'
+                  }
+                  if (-not (Test-Path -LiteralPath $cwAgentCtl)) {
+                  Write-Output ('ERROR: CloudWatch agent control script not found: ' + $cwAgentCtl)
+                  Write-Output 'ERROR: this document configures the agent, it does not install it. Install it first with the AWS-ConfigureAWSPackage document (package AmazonCloudWatchAgent).'
+                  exit 1
+                  }
+                  Write-Output ('Agent ctl       : ' + $cwAgentCtl)
+                  Write-Output '--- Pre-existing CloudWatch agent configuration (read only) ---'
+                  $preExistingConfigCount = 0
+                  foreach ($ec in @(Get-ChildItem -LiteralPath $cwAgentConfigsDir -Filter '*.json' -ErrorAction SilentlyContinue)) {
+                  $preExistingConfigCount = $preExistingConfigCount + 1
+                  Write-Output ('    Configs\' + $ec.Name + '   ' + $ec.Length + ' bytes   ' + $ec.LastWriteTime)
+                  }
+                  if ($preExistingConfigCount -eq 0) {
+                  Write-Output ('    no *.json found in ' + $cwAgentConfigsDir)
+                  }
+                  foreach ($af in @($cwAgentDefaultConfig, $cwAgentToml, $cwAgentYaml, $cwAgentEnvConfig, $cwAgentCommonConfig)) {
+                  if (Test-Path -LiteralPath $af) {
+                  $afi = Get-Item -LiteralPath $af
+                  Write-Output ('    FOUND ' + $af + '   ' + $afi.Length + ' bytes   ' + $afi.LastWriteTime)
+                  } else {
+                  Write-Output ('    MISS  ' + $af)
+                  }
+                  }
+                  if (Test-Path -LiteralPath $cwAgentLog) {
+                  Write-Output ('    agent log       : ' + [int]((Get-Item -LiteralPath $cwAgentLog).Length / 1024) + ' KB   ' + $cwAgentLog)
+                  Write-Output '    NOTE: CollectAgentLog=true would make that file a tailed source. With no saved agent state the agent reads it from the BEGINNING and ignores timestamp_format on its own log, so every line would be stamped at ingestion time. Default false; see the README.'
+                  }
+                  try {
+                  Write-Output '    -a status before any change:'
+                  & $cwAgentCtl -a status
+                  } catch {
+                  Write-Output ('    WARNING: -a status failed -- ' + $_.Exception.Message)
+                  }
+                  if ($preExistingConfigCount -gt 0) {
+                  if ($ApplyMode -eq 'replace') {
+                  Write-Output ('WARNING: ApplyMode=replace will SUPERSEDE the ' + $preExistingConfigCount + ' configuration file(s) listed above. Whatever they collect stops being collected.')
+                  } else {
+                  Write-Output ('INFO: ' + $preExistingConfigCount + ' pre-existing configuration file(s) detected. ApplyMode=append, so they are PRESERVED and ours is added beside them under the distinct name ' + $ourConfigBasename + '.')
+                  }
+                  }
+                  $channelsEnabledByThisRun = 0
+                  $enabledChannelList = @()
+                  $collectorTasksRegistered = $false
+                  $ourConfigWritten = $false
+                  $applySucceeded = $false
+                  $restoredFileCount = 0
+                  function Show-ResidualChanges {
+                  Write-Output ('WARNING: this run FAILED. ApplyMode in effect: ' + $ApplyMode + '. The agent configuration was handled as described above; the following changes made earlier in this run are NOT reverted:')
+                  $residual = 0
+                  if ($channelsEnabledByThisRun -gt 0) {
+                  $residual = $residual + 1
+                  Write-Output ('WARNING:   - event channel(s) ENABLED by this run: ' + ($enabledChannelList -join ', '))
+                  Write-Output 'WARNING:     Re-disable each with: wevtutil set-log "<channel>" /enabled:false /quiet'
+                  }
+                  if ($collectorTasksRegistered) {
+                  $residual = $residual + 1
+                  Write-Output 'WARNING:   - the AILogAnalyst Scheduled Tasks stay registered and keep writing to C:\ProgramData\AILogAnalyst (bounded only by their own 20 MB self-rotation) while no agent configuration collects those files.'
+                  Write-Output 'WARNING:     Remove with: Get-ScheduledTask -TaskPath "\AILogAnalyst\" | Unregister-ScheduledTask -Confirm:$false'
+                  }
+                  if ($ourConfigWritten -and (-not $applySucceeded)) {
+                  $residual = $residual + 1
+                  Write-Output ('WARNING:   - our configuration file was written but NOT applied: ' + $ourConfigPath + '. It is inert until a ctl action reads it; delete it if this run is being abandoned.')
+                  }
+                  if ($residual -eq 0) {
+                  Write-Output 'WARNING:   - none. No host change had been made before this failure.'
+                  }
+                  Write-Output 'WARNING:   See the README, section Roll back.'
+                  }
+                  function Restore-AgentConfigBackup {
+                  $script:restoredFileCount = 0
+                  if (-not $backupDir) { return }
+                  if (-not (Test-Path -LiteralPath $backupDir)) { return }
+                  $bc = Join-Path $backupDir 'Configs'
+                  if (Test-Path -LiteralPath $bc) {
+                  foreach ($bf in @(Get-ChildItem -LiteralPath $bc -File -ErrorAction SilentlyContinue)) {
+                  Copy-Item -LiteralPath $bf.FullName -Destination (Join-Path $cwAgentConfigsDir $bf.Name) -Force
+                  Write-Output ('    restored Configs\' + $bf.Name)
+                  $script:restoredFileCount = $script:restoredFileCount + 1
+                  }
+                  }
+                  foreach ($leaf in @('amazon-cloudwatch-agent.json', 'amazon-cloudwatch-agent.toml', 'amazon-cloudwatch-agent.yaml', 'env-config.json', 'common-config.toml')) {
+                  $bf2 = Join-Path $backupDir $leaf
+                  if (Test-Path -LiteralPath $bf2) {
+                  Copy-Item -LiteralPath $bf2 -Destination (Join-Path $cwAgentDir $leaf) -Force
+                  Write-Output ('    restored ' + $leaf)
+                  $script:restoredFileCount = $script:restoredFileCount + 1
+                  }
+                  }
+                  }
+                  try {
+                  # Region 4
+                  $printerCollectorActive = ($DeployPrinterStatusCollector -eq 'true')
+                  $spoolCollectorActive = (($WorkloadType -eq 'wwi') -and ($SpoolErrorCollection -eq 'harvester'))
+                  New-Item -ItemType Directory -Force -Path $collectorDir | Out-Null
+                  $cd = Get-Item -LiteralPath $collectorDir -Force
+                  if ($cd.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ('UNSAFE: reparse point ' + $collectorDir) }
+                  $ic = Join-Path $env:SystemRoot 'System32\icacls.exe'
+                  & $ic $collectorDir /setowner '*S-1-5-32-544' /T /C /Q | Out-Null
+                  & $ic $collectorDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' /Q | Out-Null
+                  & $ic ($collectorDir + '\*') /reset /T /C /Q 2>$null | Out-Null
+                  foreach ($i in @($cd) + @(Get-ChildItem -LiteralPath $collectorDir -Force -Recurse)) {
+                  $a = (Get-Acl -LiteralPath $i.FullName).Sddl
+                  if (($a -notmatch '^O:(BA|SY)') -or (($a -replace '\(A;[^)]*;;;(SY|BA)\)', '') -match '\(A;')) { throw ('UNSAFE: ACL of ' + $i.FullName) }
+                  }
+                  Write-Output 'OK: ACL is SYSTEM and Administrators only'
+                  Write-Output ('OK: AILogAnalyst directory ready: ' + $collectorDir)
+                  if ($printerCollectorActive -or $spoolCollectorActive) {
+                  Write-Output '--- Collector scripts ---'
+                  }
+                  if ($printerCollectorActive) {
+                  $printerScriptBody = @'
+                  param([int]$IntervalLabelMinutes = 15, [string]$ExcludedPrinterNames = '')
+                  $logDir   = 'C:\ProgramData\AILogAnalyst'
+                  $logPath  = Join-Path $logDir 'printer-status.log'
+                  $diagPath = Join-Path $logDir 'collector.log'
+                  $enc = New-Object System.Text.UTF8Encoding $false
+                  $ts = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                  $hn = $env:COMPUTERNAME
+                  function Write-Diag {
+                  param([string]$Text)
+                  try {
+                  [System.IO.File]::AppendAllLines($diagPath, [string[]]@($Text), $enc)
+                  } catch {
+                  $null = $_
+                  }
+                  }
+                  function Format-Value {
+                  param($Value)
+                  if ($null -eq $Value) {
+                  return '""'
+                  }
+                  $s = ([string]$Value).Replace('"', "'")
+                  return '"' + $s + '"'
+                  }
+                  function Convert-CimPrinterStatus {
+                  param($PrinterStatus, $DetectedErrorState)
+                  $ps = 0
+                  $es = 2
+                  if ($null -ne $PrinterStatus) {
+                  $ps = [int]$PrinterStatus
+                  }
+                  if ($null -ne $DetectedErrorState) {
+                  $es = [int]$DetectedErrorState
+                  }
+                  $errText = ''
+                  switch ($es) {
+                  0 { $errText = '' }
+                  1 { $errText = 'Other' }
+                  2 { $errText = '' }
+                  3 { $errText = 'LowPaper' }
+                  4 { $errText = 'PaperOut' }
+                  5 { $errText = 'TonerLow' }
+                  6 { $errText = 'NoToner' }
+                  7 { $errText = 'DoorOpen' }
+                  8 { $errText = 'PaperJam' }
+                  9 { $errText = 'Offline' }
+                  10 { $errText = 'ServiceRequested' }
+                  11 { $errText = 'OutputBinFull' }
+                  default { $errText = 'ErrorState' + [string]$es }
+                  }
+                  if ($errText.Length -gt 0) {
+                  return $errText
+                  }
+                  $stText = 'Unknown'
+                  switch ($ps) {
+                  3 { $stText = 'Normal' }
+                  4 { $stText = 'Printing' }
+                  5 { $stText = 'Warmup' }
+                  6 { $stText = 'StoppedPrinting' }
+                  7 { $stText = 'Offline' }
+                  default { $stText = 'Unknown' }
+                  }
+                  return $stText
+                  }
+                  $exclNames = @()
+                  foreach ($en in ($ExcludedPrinterNames -split ',')) {
+                  $ent = $en.Trim()
+                  if ($ent.Length -gt 0) {
+                  $exclNames += $ent.ToLowerInvariant()
+                  }
+                  }
+                  $exclPorts = @('portprompt:', 'nul:', 'shrfax:')
+                  function Test-PrinterExcluded {
+                  param([string]$Name, [string]$Port)
+                  $nTrim = ([string]$Name).Trim()
+                  if ($exclNames -contains $nTrim.ToLowerInvariant()) {
+                  return 'name'
+                  }
+                  $pTrim = ([string]$Port).Trim()
+                  if (($exclPorts -contains $pTrim.ToLowerInvariant()) -or ($pTrim -match '^TS[0-9]+$')) {
+                  return 'port=' + $pTrim
+                  }
+                  return ''
+                  }
+                  try {
+                  if (-not (Test-Path -LiteralPath $logDir)) {
+                  New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+                  }
+                  if (Test-Path -LiteralPath $logPath) {
+                  $fi = Get-Item -LiteralPath $logPath
+                  if ($fi.Length -gt 20971520) {
+                  Move-Item -LiteralPath $logPath -Destination ($logPath + '.1') -Force
+                  Write-Diag ($ts + ' host=' + $hn + ' collector=printer-status rotated=1')
+                  }
+                  }
+                  $source = 'Get-Printer'
+                  $printers = @()
+                  try {
+                  $printers = @(Get-Printer -ErrorAction Stop)
+                  } catch {
+                  $source = 'Win32_Printer'
+                  $printers = @(Get-CimInstance -ClassName Win32_Printer -ErrorAction SilentlyContinue)
+                  }
+                  if ($source -eq 'Get-Printer') {
+                  Write-Diag ($ts + ' host=' + $hn + ' collector=printer-status source=' + $source + ' printers=' + $printers.Count)
+                  } else {
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=printer-status source=' + $source + ' printers=' + $printers.Count + ' -- Get-Printer failed, fell back to Win32_Printer. Status values are mapped from CIM codes, so they are coarser than the Get-Printer vocabulary.')
+                  }
+                  $lines = New-Object System.Collections.ArrayList
+                  $notNormal = 0
+                  $totalJobs = 0
+                  $totalErrJobs = 0
+                  $maxQueue = 0
+                  $naJobFields = 0
+                  $unreadableQueues = 0
+                  $excluded = 0
+                  $exclList = New-Object System.Collections.ArrayList
+                  foreach ($p in $printers) {
+                  $name = [string]$p.Name
+                  $driver = [string]$p.DriverName
+                  $port = [string]$p.PortName
+                  $shared = [string]$p.Shared
+                  $published = [string]$p.Published
+                  $exclReason = Test-PrinterExcluded -Name $name -Port $port
+                  if ($exclReason.Length -gt 0) {
+                  $excluded = $excluded + 1
+                  [void]$exclList.Add((Format-Value $name) + '(' + $exclReason + ')')
+                  continue
+                  }
+                  if ($source -eq 'Get-Printer') {
+                  $status = [string]$p.PrinterStatus
+                  } else {
+                  $status = Convert-CimPrinterStatus -PrinterStatus $p.PrinterStatus -DetectedErrorState $p.DetectedErrorState
+                  }
+                  if (-not $status) {
+                  $status = 'Unknown'
+                  }
+                  $jobs = @()
+                  $jobsReadable = $true
+                  try {
+                  $jobs = @(Get-PrintJob -PrinterName $name -ErrorAction Stop)
+                  } catch {
+                  $jobsReadable = $false
+                  $jobs = @()
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=printer-status -- Get-PrintJob FAILED for printer ' + $name + ', jobs/errorjobs/oldestjobmin reported as na -- ' + $_.Exception.Message)
+                  }
+                  $depth = $jobs.Count
+                  $depthOut = [string]$depth
+                  $errJobs = 0
+                  $errJobsNum = 0
+                  $oldestMin = 0
+                  if (-not $jobsReadable) {
+                  $depthOut = 'na'
+                  $errJobs = 'na'
+                  $oldestMin = 'na'
+                  $naJobFields = $naJobFields + 1
+                  $unreadableQueues = $unreadableQueues + 1
+                  } elseif ($depth -gt 0) {
+                  $jobProps = @($jobs[0].PSObject.Properties | ForEach-Object { $_.Name })
+                  if ($jobProps -contains 'JobStatus') {
+                  $errJobsNum = @($jobs | Where-Object { [string]$_.JobStatus -match 'Error|Blocked|Paused|Offline' }).Count
+                  $errJobs = $errJobsNum
+                  } else {
+                  $errJobs = 'na'
+                  $naJobFields = $naJobFields + 1
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=printer-status -- Get-PrintJob objects carry no JobStatus property, errorjobs reported as na for printer ' + $name + '. Properties seen: ' + ($jobProps -join ','))
+                  }
+                  if ($jobProps -contains 'SubmittedTime') {
+                  $dated = @($jobs | Where-Object { $_.SubmittedTime } | Sort-Object SubmittedTime)
+                  if ($dated.Count -gt 0) {
+                  $oldestMin = [int][Math]::Floor(((Get-Date) - $dated[0].SubmittedTime).TotalMinutes)
+                  if ($oldestMin -lt 0) {
+                  $oldestMin = 0
+                  }
+                  }
+                  } else {
+                  $oldestMin = 'na'
+                  $naJobFields = $naJobFields + 1
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=printer-status -- Get-PrintJob objects carry no SubmittedTime property, oldestjobmin reported as na for printer ' + $name + '. Properties seen: ' + ($jobProps -join ','))
+                  }
+                  }
+                  [void]$lines.Add($ts + ' host=' + $hn + ' printer=' + (Format-Value $name) + ' status=' + (Format-Value $status) + ' jobs=' + $depthOut + ' errorjobs=' + $errJobs + ' oldestjobmin=' + $oldestMin + ' shared=' + $shared + ' published=' + $published + ' driver=' + (Format-Value $driver) + ' port=' + (Format-Value $port))
+                  if ($status -ne 'Normal') {
+                  $notNormal = $notNormal + 1
+                  [void]$lines.Add($ts + ' host=' + $hn + ' ALERT printer=' + (Format-Value $name) + ' status=' + (Format-Value $status) + ' jobs=' + $depthOut + ' errorjobs=' + $errJobs + ' oldestjobmin=' + $oldestMin + ' -- printer not in Normal state')
+                  } elseif (-not $jobsReadable) {
+                  [void]$lines.Add($ts + ' host=' + $hn + ' ALERT printer=' + (Format-Value $name) + ' status=' + (Format-Value $status) + ' jobs=na errorjobs=na oldestjobmin=na -- printer queue could not be read, job counts unavailable')
+                  }
+                  $totalJobs = $totalJobs + $depth
+                  $totalErrJobs = $totalErrJobs + $errJobsNum
+                  if ($depth -gt $maxQueue) {
+                  $maxQueue = $depth
+                  }
+                  }
+                  [void]$lines.Add($ts + ' host=' + $hn + ' summary printers=' + $printers.Count + ' excluded=' + $excluded + ' notnormal=' + $notNormal + ' totaljobs=' + $totalJobs + ' maxqueue=' + $maxQueue + ' errorjobs=' + $totalErrJobs + ' najobfields=' + $naJobFields + ' unreadablequeues=' + $unreadableQueues + ' source=' + $source + ' interval=' + $IntervalLabelMinutes)
+                  if ($excluded -gt 0) {
+                  Write-Diag ($ts + ' host=' + $hn + ' collector=printer-status excluded=' + $excluded + ' -- virtual/excluded printers not sampled this run, excludednames=' + ($exclList.ToArray() -join ','))
+                  }
+                  [System.IO.File]::AppendAllLines($logPath, [string[]]$lines.ToArray(), $enc)
+                  } catch {
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=printer-status -- ' + $_.Exception.Message)
+                  }
+                  '@
+                  [System.IO.File]::WriteAllText($printerScript, $printerScriptBody, $utf8NoBom)
+                  Write-Output ('OK: wrote ' + $printerScript)
+                  }
+                  if ($spoolCollectorActive) {
+                  $spoolScriptBody = @'
+                  param([string]$WWIBaseDir = 'E:\WWI', [string]$SpoolLineFilter = 'errors')
+                  $logDir    = 'C:\ProgramData\AILogAnalyst'
+                  $logPath   = Join-Path $logDir 'wwi-spool-errors.log'
+                  $diagPath  = Join-Path $logDir 'collector.log'
+                  $statePath = Join-Path $logDir 'spool-state.json'
+                  $enc = New-Object System.Text.UTF8Encoding $false
+                  $runStart = [DateTimeOffset]::UtcNow
+                  $runStartEpoch = [int64]$runStart.ToUnixTimeSeconds()
+                  $ts = $runStart.UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                  $hn = $env:COMPUTERNAME
+                  $windowMarginMinutes = 60
+                  $sevPattern = '^[A-HJ-Z]\d{3}\s'
+                  $lineFilter = ([string]$SpoolLineFilter).Trim().ToLowerInvariant()
+                  if ($lineFilter -ne 'all') {
+                  $lineFilter = 'errors'
+                  }
+                  function Write-Diag {
+                  param([string]$Text)
+                  try {
+                  [System.IO.File]::AppendAllLines($diagPath, [string[]]@($Text), $enc)
+                  } catch {
+                  $null = $_
+                  }
+                  }
+                  function Format-Value {
+                  param($Value)
+                  if ($null -eq $Value) {
+                  return '""'
+                  }
+                  $s = ([string]$Value).Replace('"', "'")
+                  return '"' + $s + '"'
+                  }
+                  function Get-TraceIds {
+                  param([string]$Content, [string]$DirName, [string]$FileName)
+                  $r = @{ sid = ''; client = ''; request = '' }
+                  $m = [regex]::Match($Content, '\[([A-Z0-9]{3})/(\d{3})/(\d+)\]')
+                  if ($m.Success) {
+                  $r.sid = $m.Groups[1].Value
+                  $r.client = $m.Groups[2].Value
+                  $r.request = $m.Groups[3].Value
+                  return $r
+                  }
+                  $m = [regex]::Match($DirName, '^([A-Z][A-Z0-9]{2})(\d{3})(\d{12})$')
+                  if ($m.Success) {
+                  $r.sid = $m.Groups[1].Value
+                  $r.client = $m.Groups[2].Value
+                  $r.request = $m.Groups[3].Value
+                  return $r
+                  }
+                  $m = [regex]::Match($FileName, '^l(\d+)\.err$')
+                  if ($m.Success) {
+                  $r.request = $m.Groups[1].Value
+                  }
+                  return $r
+                  }
+                  try {
+                  if (-not (Test-Path -LiteralPath $logDir)) {
+                  New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+                  }
+                  if (Test-Path -LiteralPath $logPath) {
+                  $fi = Get-Item -LiteralPath $logPath
+                  if ($fi.Length -gt 20971520) {
+                  Move-Item -LiteralPath $logPath -Destination ($logPath + '.1') -Force
+                  Write-Diag ($ts + ' host=' + $hn + ' collector=wwi-spool rotated=1')
+                  }
+                  }
+                  $tempDir = $WWIBaseDir.TrimEnd('\') + '\TEMP'
+                  $baselineReason = ''
+                  $lastRunEpoch = [int64]0
+                  $state = @{}
+                  if (Test-Path -LiteralPath $statePath) {
+                  $obj = $null
+                  try {
+                  $rawState = [System.IO.File]::ReadAllText($statePath)
+                  if ($rawState.Trim().Length -eq 0) {
+                  throw 'state file is empty'
+                  }
+                  $obj = ConvertFrom-Json -InputObject $rawState -ErrorAction Stop
+                  } catch {
+                  $obj = $null
+                  $baselineReason = 'state-unreadable'
+                  }
+                  if ($baselineReason -eq '') {
+                  $names = @()
+                  if ($null -ne $obj) {
+                  $names = @($obj.PSObject.Properties | ForEach-Object { $_.Name })
+                  }
+                  if (($names -contains 'version') -and ($names -contains 'lastRunEpoch') -and ($names -contains 'files') -and ([string]$obj.version -eq '2')) {
+                  try {
+                  $lastRunEpoch = [int64]$obj.lastRunEpoch
+                  if ($null -ne $obj.files) {
+                  foreach ($prop in $obj.files.PSObject.Properties) {
+                  $state[$prop.Name] = @{ sent = [int64]$prop.Value.sent; len = [int64]$prop.Value.len; mtime = [string]$prop.Value.mtime }
+                  }
+                  }
+                  } catch {
+                  $state = @{}
+                  $baselineReason = 'state-unreadable'
+                  }
+                  if (($baselineReason -eq '') -and ($lastRunEpoch -le 0)) {
+                  $state = @{}
+                  $baselineReason = 'state-unreadable'
+                  }
+                  } else {
+                  $baselineReason = 'state-not-v2'
+                  }
+                  }
+                  } else {
+                  $baselineReason = 'first-run'
+                  }
+                  $isBaseline = ($baselineReason -ne '')
+                  if ($baselineReason -eq 'state-unreadable') {
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=wwi-spool -- state file unreadable, re-baselined; traces written since the last good run are NOT shipped')
+                  }
+                  if ($isBaseline) {
+                  $anchorEpoch = $runStartEpoch
+                  $gapText = 'na'
+                  } else {
+                  $anchorEpoch = $lastRunEpoch
+                  if ($anchorEpoch -gt $runStartEpoch) {
+                  $anchorEpoch = $runStartEpoch
+                  }
+                  $gapMin = [int64][Math]::Floor(($runStartEpoch - $anchorEpoch) / 60)
+                  $gapText = [string]$gapMin
+                  }
+                  $cutoffEpoch = $anchorEpoch - ($windowMarginMinutes * 60)
+                  $cutoffUtc = [DateTimeOffset]::FromUnixTimeSeconds($cutoffEpoch).UtcDateTime
+                  $topDirs = 0
+                  $recentDirs = 0
+                  $candidates = New-Object 'System.Collections.Generic.List[System.IO.FileInfo]'
+                  $seen = New-Object 'System.Collections.Generic.HashSet[string]' -ArgumentList ([System.StringComparer]::OrdinalIgnoreCase)
+                  if (Test-Path -LiteralPath $tempDir) {
+                  $tempInfo = New-Object System.IO.DirectoryInfo $tempDir
+                  foreach ($d in $tempInfo.EnumerateDirectories()) {
+                  $topDirs = $topDirs + 1
+                  if ($d.LastWriteTimeUtc -lt $cutoffUtc) {
+                  continue
+                  }
+                  $recentDirs = $recentDirs + 1
+                  try {
+                  foreach ($f in $d.EnumerateFiles('*err*')) {
+                  if (($f.LastWriteTimeUtc -ge $cutoffUtc) -or $state.ContainsKey($f.FullName)) {
+                  if ($seen.Add($f.FullName)) {
+                  $candidates.Add($f)
+                  }
+                  }
+                  }
+                  } catch {
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=wwi-spool -- request directory unreadable: ' + $d.FullName + ' -- ' + $_.Exception.Message)
+                  }
+                  }
+                  } else {
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=wwi-spool -- spool directory not found: ' + $tempDir)
+                  }
+                  foreach ($sk in @($state.Keys)) {
+                  if ($seen.Contains($sk)) {
+                  continue
+                  }
+                  $sfi = New-Object System.IO.FileInfo $sk
+                  if ($sfi.Exists) {
+                  [void]$seen.Add($sk)
+                  $candidates.Add($sfi)
+                  }
+                  }
+                  $lines = New-Object 'System.Collections.Generic.List[string]'
+                  $newState = @{}
+                  $shippedFiles = 0
+                  $cleanFiles = 0
+                  $pruned = 0
+                  foreach ($sk in @($state.Keys)) {
+                  if (-not $seen.Contains($sk)) {
+                  $pruned = $pruned + 1
+                  }
+                  }
+                  foreach ($f in $candidates) {
+                  $key = $f.FullName
+                  $fileMtime = $f.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                  $inWindow = ($f.LastWriteTimeUtc -ge $cutoffUtc)
+                  $sent = [int64]0
+                  $entry = $null
+                  if ($state.ContainsKey($key)) {
+                  $sent = [int64]$state[$key].sent
+                  if ([int64]$state[$key].len -eq [int64]$f.Length) {
+                  $entry = $state[$key]
+                  }
+                  }
+                  if ($null -eq $entry) {
+                  $content = $null
+                  try {
+                  $content = [string](Get-Content -LiteralPath $key -Raw -ErrorAction Stop)
+                  } catch {
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=wwi-spool -- unreadable, retried next run: ' + $key)
+                  $content = $null
+                  }
+                  if ($null -eq $content) {
+                  $entry = @{ sent = $sent; len = [int64]-1; mtime = $fileMtime }
+                  } else {
+                  if ($content.Length -lt $sent) {
+                  $sent = 0
+                  }
+                  if ((-not $isBaseline) -and ($content.Length -gt $sent)) {
+                  $chunk = $content.Substring([int]$sent)
+                  $kept = New-Object 'System.Collections.Generic.List[string]'
+                  $codes = New-Object 'System.Collections.Generic.List[string]'
+                  $nErr = 0
+                  $nWarn = 0
+                  $nNonInfo = 0
+                  foreach ($ln in ($chunk -split "`n")) {
+                  $t = $ln.TrimEnd("`r")
+                  if ($t.Trim().Length -eq 0) {
+                  continue
+                  }
+                  if ($t -cmatch $sevPattern) {
+                  $nNonInfo = $nNonInfo + 1
+                  $code = $t.Substring(0, 4)
+                  if ($code.StartsWith('E')) {
+                  $nErr = $nErr + 1
+                  } elseif ($code.StartsWith('W')) {
+                  $nWarn = $nWarn + 1
+                  }
+                  if (-not $codes.Contains($code)) {
+                  $codes.Add($code)
+                  }
+                  $kept.Add($t)
+                  } elseif ($lineFilter -eq 'all') {
+                  $kept.Add($t)
+                  }
+                  }
+                  if ($nNonInfo -gt 0) {
+                  $spool = $f.Directory.Name
+                  $ids = Get-TraceIds -Content $content -DirName $spool -FileName $f.Name
+                  if ($nErr -gt 0) {
+                  $verdict = ' -- WWI print request failed'
+                  } elseif ($nWarn -gt 0) {
+                  $verdict = ' -- WWI print request completed with warnings'
+                  } else {
+                  $verdict = ' -- WWI request trace carries non-informational lines'
+                  }
+                  $lines.Add($ts + ' host=' + $hn + ' spool=' + (Format-Value $spool) + ' file=' + (Format-Value $f.Name) + ' sid=' + (Format-Value $ids.sid) + ' client=' + (Format-Value $ids.client) + ' request=' + (Format-Value $ids.request) + ' errors=' + $nErr + ' warnings=' + $nWarn + ' codes=' + (Format-Value ($codes.ToArray() -join ',')) + ' filemtime=' + (Format-Value $fileMtime) + $verdict)
+                  $linePrefix = $ts + ' host=' + $hn + ' spool=' + (Format-Value $spool) + ' request=' + (Format-Value $ids.request) + ' | '
+                  foreach ($k in $kept) {
+                  $lines.Add($linePrefix + $k)
+                  }
+                  $shippedFiles = $shippedFiles + 1
+                  } else {
+                  $cleanFiles = $cleanFiles + 1
+                  }
+                  }
+                  $entry = @{ sent = [int64]$content.Length; len = [int64]$f.Length; mtime = $fileMtime }
+                  }
+                  }
+                  if ($inWindow) {
+                  $newState[$key] = $entry
+                  } else {
+                  $pruned = $pruned + 1
+                  }
+                  }
+                  if ($lines.Count -gt 0) {
+                  [System.IO.File]::AppendAllLines($logPath, [string[]]$lines.ToArray(), $enc)
+                  }
+                  $stateObj = [ordered]@{ version = 2; lastRunEpoch = $runStartEpoch; files = $newState }
+                  $stateJson = $stateObj | ConvertTo-Json -Depth 5
+                  [System.IO.File]::WriteAllText($statePath, $stateJson, $enc)
+                  if ($isBaseline) {
+                  $baselineCount = 'unknown'
+                  $countError = ''
+                  try {
+                  $nBase = 0
+                  foreach ($bf in [System.IO.Directory]::EnumerateFiles($tempDir, '*err*', [System.IO.SearchOption]::AllDirectories)) {
+                  $nBase = $nBase + 1
+                  }
+                  $baselineCount = [string]$nBase
+                  } catch {
+                  $countError = ' counterror=' + (Format-Value $_.Exception.Message)
+                  }
+                  Write-Diag ($ts + ' host=' + $hn + ' collector=wwi-spool baseline=' + $baselineCount + ' reason=' + (Format-Value $baselineReason) + $countError + ' -- existing WWI request trace files recorded as already seen, not shipped; harvesting starts now')
+                  $runKind = 'baseline'
+                  } else {
+                  $runKind = 'harvest'
+                  }
+                  Write-Diag ($ts + ' host=' + $hn + ' collector=wwi-spool run=' + $runKind + ' mode=' + $lineFilter + ' topdirs=' + $topDirs + ' recentdirs=' + $recentDirs + ' candidates=' + $candidates.Count + ' shipped=' + $shippedFiles + ' clean=' + $cleanFiles + ' pruned=' + $pruned + ' lines=' + $lines.Count + ' state=' + $newState.Count + ' gapmin=' + $gapText + ' windowstart=' + $cutoffUtc.ToString('yyyy-MM-ddTHH:mm:ssZ'))
+                  } catch {
+                  Write-Diag ($ts + ' host=' + $hn + ' ALERT collector=wwi-spool -- ' + $_.Exception.Message)
+                  }
+                  '@
+                  [System.IO.File]::WriteAllText($spoolScript, $spoolScriptBody, $utf8NoBom)
+                  Write-Output ('OK: wrote ' + $spoolScript)
+                  }
+                  # Region 5
+                  function Enable-EventChannel {
+                  param([string]$Channel)
+                  $script:lastChannelOk = $false
+                  try {
+                  $chCfg = New-Object System.Diagnostics.Eventing.Reader.EventLogConfiguration $Channel
+                  Write-Output ('    prior state : ' + $Channel + ' IsEnabled=' + $chCfg.IsEnabled)
+                  if (-not $chCfg.IsEnabled) {
+                  $chCfg.IsEnabled = $true
+                  $chCfg.SaveChanges()
+                  $script:channelsEnabledByThisRun = $script:channelsEnabledByThisRun + 1
+                  $script:enabledChannelList = $script:enabledChannelList + @($Channel)
+                  Write-Output ('    SYSTEM CHANGE: enabled ' + $Channel)
+                  Write-Output ('    reverse with : wevtutil set-log "' + $Channel + '" /enabled:false /quiet')
+                  } else {
+                  Write-Output ('    no change    : ' + $Channel + ' was already enabled')
+                  }
+                  $script:lastChannelOk = $true
+                  } catch {
+                  Write-Output ('WARNING: could not configure event channel ' + $Channel + ' -- ' + $_.Exception.Message)
+                  $script:lastChannelOk = $false
+                  }
+                  }
+                  $lastChannelOk = $false
+                  $printServiceOperationalOk = $false
+                  $printServiceAdminOk = $false
+                  if ($EnablePrintServiceChannels -eq 'true') {
+                  Write-Output '--- PrintService event channels (system change) ---'
+                  Write-Output 'NOTE: Microsoft-Windows-PrintService/Operational is disabled by default on Windows Server. It is enabled below only if currently disabled. /Admin ships enabled, so in practice this run changes at most ONE Windows setting.'
+                  Enable-EventChannel 'Microsoft-Windows-PrintService/Operational'
+                  $printServiceOperationalOk = $lastChannelOk
+                  Enable-EventChannel 'Microsoft-Windows-PrintService/Admin'
+                  $printServiceAdminOk = $lastChannelOk
+                  foreach ($chk in @(@{ n = 'Microsoft-Windows-PrintService/Operational'; ok = $printServiceOperationalOk }, @{ n = 'Microsoft-Windows-PrintService/Admin'; ok = $printServiceAdminOk })) {
+                  if ($chk.ok) {
+                  Write-Output ('    collect list : ' + $chk.n + ' WILL be configured')
+                  } else {
+                  Write-Output ('    collect list : ' + $chk.n + ' OMITTED - the channel could not be enabled, so configuring it would create a log group with zero events')
+                  }
+                  }
+                  Write-Output ('    channels enabled by this run: ' + $channelsEnabledByThisRun)
+                  } else {
+                  Write-Output 'INFO: EnablePrintServiceChannels=false - PrintService channels neither touched nor collected.'
+                  }
+                  # Region 6
+                  function Register-CollectorTask {
+                  param(
+                  [string]$TaskName,
+                  [string]$ScriptPath,
+                  [string]$ExtraArguments,
+                  [int]$IntervalMinutes
+                  )
+                  $argLine = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $ScriptPath + '"'
+                  if ($ExtraArguments) {
+                  $argLine = $argLine + ' ' + $ExtraArguments
+                  }
+                  $action = New-ScheduledTaskAction -Execute $psExe -Argument $argLine
+                  $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes) -RepetitionDuration (New-TimeSpan -Days 3650)
+                  $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+                  $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 10) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+                  Unregister-ScheduledTask -TaskName $TaskName -TaskPath $taskPath -Confirm:$false -ErrorAction SilentlyContinue | Out-Null
+                  Register-ScheduledTask -TaskName $TaskName -TaskPath $taskPath -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
+                  }
+                  $exclArg = $ExcludedPrinterNames.Trim()
+                  $printerTaskArgs = '-IntervalLabelMinutes ' + $PrinterStatusIntervalMinutes
+                  if ($exclArg.Length -gt 0) {
+                  $printerTaskArgs = $printerTaskArgs + ' -ExcludedPrinterNames "' + $exclArg + '"'
+                  }
+                  if ($printerCollectorActive) {
+                  Write-Output '--- Printer-status collector task ---'
+                  try {
+                  Register-CollectorTask -TaskName $printerTaskName -ScriptPath $printerScript -ExtraArguments $printerTaskArgs -IntervalMinutes ([int]$PrinterStatusIntervalMinutes)
+                  $collectorTasksRegistered = $true
+                  Write-Output ('OK: registered ' + $taskPath + $printerTaskName + ' every ' + $PrinterStatusIntervalMinutes + ' min')
+                  } catch {
+                  $printerCollectorActive = $false
+                  Write-Output ('WARNING: printer-status task REGISTRATION failed, its log group will NOT be configured -- ' + $_.Exception.Message)
+                  }
+                  }
+                  if ($printerCollectorActive) {
+                  try {
+                  if ($exclArg.Length -gt 0) {
+                  & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $printerScript -IntervalLabelMinutes $PrinterStatusIntervalMinutes -ExcludedPrinterNames $exclArg
+                  } else {
+                  & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $printerScript -IntervalLabelMinutes $PrinterStatusIntervalMinutes
+                  }
+                  Write-Output ('OK: printer-status seed run complete, exit code ' + $LASTEXITCODE)
+                  Start-ScheduledTask -TaskName $printerTaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
+                  } catch {
+                  Write-Output ('WARNING: printer-status SEED RUN or task start failed -- ' + $_.Exception.Message)
+                  Write-Output 'WARNING: the task IS registered and its log group stays configured. The agent picks the file up once the task first writes it; check LastTaskResult in the summary below and C:\ProgramData\AILogAnalyst\collector.log.'
+                  }
+                  }
+                  if ($spoolCollectorActive) {
+                  Write-Output ('--- WWI request-trace harvester task (SpoolLineFilter=' + $SpoolLineFilter + ') ---')
+                  try {
+                  Register-CollectorTask -TaskName $spoolTaskName -ScriptPath $spoolScript -ExtraArguments ('-WWIBaseDir "' + $wwiBaseDir + '" -SpoolLineFilter ' + $SpoolLineFilter) -IntervalMinutes ([int]$SpoolHarvestIntervalMinutes)
+                  $collectorTasksRegistered = $true
+                  Write-Output ('OK: registered ' + $taskPath + $spoolTaskName + ' every ' + $SpoolHarvestIntervalMinutes + ' min')
+                  } catch {
+                  $spoolCollectorActive = $false
+                  Write-Output ('WARNING: spool harvester task REGISTRATION failed, its log group will NOT be configured -- ' + $_.Exception.Message)
+                  }
+                  }
+                  if ($spoolCollectorActive) {
+                  try {
+                  & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $spoolScript -WWIBaseDir $wwiBaseDir -SpoolLineFilter $SpoolLineFilter
+                  Write-Output ('OK: spool harvester seed run complete, exit code ' + $LASTEXITCODE)
+                  Start-ScheduledTask -TaskName $spoolTaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
+                  } catch {
+                  Write-Output ('WARNING: spool harvester SEED RUN or task start failed -- ' + $_.Exception.Message)
+                  Write-Output 'WARNING: the task IS registered and its log group stays configured. The agent picks the file up once the task first writes it; check LastTaskResult in the summary below and C:\ProgramData\AILogAnalyst\collector.log.'
+                  }
+                  }
+                  # Region 7
+                  $backupDir = $null
+                  if ($BackupExistingConfig -eq 'true') {
+                  Write-Output '--- Backing up the existing agent configuration ---'
+                  $epoch = [int64]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
+                  $candidateBackupDir = Join-Path $collectorDir ('agent-config-backup-' + $epoch)
+                  New-Item -ItemType Directory -Force -Path $candidateBackupDir | Out-Null
+                  $backupCount = 0
+                  $backupConfigsDir = Join-Path $candidateBackupDir 'Configs'
+                  foreach ($src in @(Get-ChildItem -LiteralPath $cwAgentConfigsDir -File -ErrorAction SilentlyContinue)) {
+                  if (-not (Test-Path -LiteralPath $backupConfigsDir)) {
+                  New-Item -ItemType Directory -Force -Path $backupConfigsDir | Out-Null
+                  }
+                  Copy-Item -LiteralPath $src.FullName -Destination (Join-Path $backupConfigsDir $src.Name) -Force
+                  Write-Output ('OK: backed up Configs\' + $src.Name + ' (' + $src.Length + ' bytes)')
+                  $backupCount = $backupCount + 1
+                  }
+                  foreach ($src2 in @($cwAgentDefaultConfig, $cwAgentToml, $cwAgentYaml, $cwAgentEnvConfig, $cwAgentCommonConfig)) {
+                  if (Test-Path -LiteralPath $src2) {
+                  Copy-Item -LiteralPath $src2 -Destination (Join-Path $candidateBackupDir (Split-Path -Path $src2 -Leaf)) -Force
+                  Write-Output ('OK: backed up ' + $src2)
+                  $backupCount = $backupCount + 1
+                  }
+                  }
+                  if ($backupCount -gt 0) {
+                  $backupDir = $candidateBackupDir
+                  Write-Output ('OK: ' + $backupCount + ' file(s) backed up to ' + $backupDir)
+                  } else {
+                  Remove-Item -LiteralPath $candidateBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+                  Write-Output 'INFO: nothing existed to back up. No backup directory was created and no automatic restore is possible - which is the honest report, not a successful backup of nothing.'
+                  }
+                  } else {
+                  Write-Output 'INFO: BackupExistingConfig=false - no backup taken, so no automatic restore is possible.'
+                  }
+                  # >>> BEGIN JSON-GEN
+                  if ($null -eq $cfgOutPath) { $cfgOutPath = $ourConfigPath }
+                  if ($null -eq $ApplyMode) { $ApplyMode = 'append' }
+                  if ($null -eq $CollectMetrics) { $CollectMetrics = 'false' }
+                  if ($null -eq $printerCollectorActive) { $printerCollectorActive = ($DeployPrinterStatusCollector -eq 'true') }
+                  if ($null -eq $spoolCollectorActive) { $spoolCollectorActive = (($WorkloadType -eq 'wwi') -and ($SpoolErrorCollection -eq 'harvester')) }
+                  if ($null -eq $printServiceOperationalOk) { $printServiceOperationalOk = ($EnablePrintServiceChannels -eq 'true') }
+                  if ($null -eq $printServiceAdminOk) { $printServiceAdminOk = ($EnablePrintServiceChannels -eq 'true') }
+                  if ($WorkloadType -eq 'print') { $ns = 'print' } else { $ns = 'wwi' }
+                  $prefix = '/sap/' + $ns + '/' + $WorkloadEnvironment
+                  $levels = @()
+                  foreach ($lv in ($EventLevels -split ',')) {
+                  $lvt = $lv.Trim()
+                  if ($lvt.Length -gt 0) { $levels += $lvt }
+                  }
+                  $fileList = New-Object System.Collections.ArrayList
+                  $eventList = New-Object System.Collections.ArrayList
+                  $configuredGroups = New-Object System.Collections.ArrayList
+                  function Add-FileEntry {
+                  param([string]$FilePath, [string]$Group, [switch]$Stamped, [string]$TimestampFormat, [string]$Timezone, [string]$MultiLineStartPattern)
+                  $entry = [ordered]@{}
+                  $entry['file_path'] = $FilePath
+                  $entry['log_group_name'] = $Group
+                  $entry['log_stream_name'] = '{local_hostname}'
+                  if ($Stamped) {
+                  $entry['timestamp_format'] = '%Y-%m-%dT%H:%M:%SZ'
+                  $entry['timezone'] = 'UTC'
+                  } elseif ($TimestampFormat) {
+                  $entry['timestamp_format'] = $TimestampFormat
+                  if ($Timezone) {
+                  $entry['timezone'] = $Timezone
+                  }
+                  }
+                  if ($MultiLineStartPattern) {
+                  $entry['multi_line_start_pattern'] = $MultiLineStartPattern
+                  }
+                  $entry['retention_in_days'] = 90
+                  [void]$fileList.Add($entry)
+                  [void]$configuredGroups.Add($Group)
+                  }
+                  function Add-EventEntry {
+                  param([string]$Channel, [string]$Group)
+                  $entry = [ordered]@{}
+                  $entry['event_name'] = $Channel
+                  $entry['event_levels'] = $levels
+                  $entry['event_format'] = 'text'
+                  $entry['log_group_name'] = $Group
+                  $entry['log_stream_name'] = '{local_hostname}'
+                  $entry['retention_in_days'] = 90
+                  [void]$eventList.Add($entry)
+                  [void]$configuredGroups.Add($Group)
+                  }
+                  if ($WorkloadType -eq 'wwi') {
+                  $wwiRoot = $wwiBaseDir
+                  Add-FileEntry -FilePath ($wwiRoot + '\dev_rfc.log') -Group ($prefix + '/app/rfc-trace') -TimestampFormat '%Y-%m-%d %H:%M:%S.%f' -Timezone 'Local' -MultiLineStartPattern '{timestamp_format}'
+                  if ($SpoolErrorCollection -eq 'harvester') {
+                  if ($spoolCollectorActive) {
+                  Add-FileEntry -FilePath $spoolErrorsLog -Group ($prefix + '/app/spool-errors') -Stamped
+                  }
+                  } elseif ($SpoolErrorCollection -eq 'glob') {
+                  Add-FileEntry -FilePath ($wwiRoot + '\TEMP\**\*err*') -Group ($prefix + '/app/spool-errors')
+                  }
+                  }
+                  Add-EventEntry -Channel 'Application' -Group ($prefix + '/os/windows-application')
+                  if ($CollectSystemEventLog -eq 'true') {
+                  Add-EventEntry -Channel 'System' -Group ($prefix + '/os/windows-system')
+                  }
+                  if (($EnablePrintServiceChannels -eq 'true') -and $printServiceOperationalOk) {
+                  Add-EventEntry -Channel 'Microsoft-Windows-PrintService/Operational' -Group ($prefix + '/app/printservice-operational')
+                  }
+                  if (($EnablePrintServiceChannels -eq 'true') -and $printServiceAdminOk) {
+                  Add-EventEntry -Channel 'Microsoft-Windows-PrintService/Admin' -Group ($prefix + '/app/printservice-admin')
+                  }
+                  if ($printerCollectorActive) {
+                  Add-FileEntry -FilePath $printerStatusLog -Group ($prefix + '/app/printer-status') -Stamped
+                  }
+                  if ($printerCollectorActive -or $spoolCollectorActive) {
+                  Add-FileEntry -FilePath $collectorDiagLog -Group ($prefix + '/aws/ailoganalyst-collector') -Stamped
+                  }
+                  if ($CollectAgentLog -eq 'true') {
+                  Add-FileEntry -FilePath $cwAgentLog -Group ($prefix + '/aws/cloudwatch-agent')
+                  }
+                  $cfg = [ordered]@{}
+                  $emittedSections = @()
+                  if ($ApplyMode -eq 'replace') {
+                  $cfg['agent'] = [ordered]@{
+                  metrics_collection_interval = 60
+                  logfile = $cwAgentLog
+                  }
+                  $emittedSections += 'agent'
+                  }
+                  if ($CollectMetrics -eq 'true') {
+                  $metricsCollected = [ordered]@{}
+                  $metricsCollected['Processor'] = [ordered]@{
+                  measurement = @(
+                  [ordered]@{ name = '% Processor Time'; rename = 'CPU_USED_PERCENT'; unit = 'Percent' },
+                  [ordered]@{ name = '% Idle Time'; rename = 'CPU_IDLE_PERCENT'; unit = 'Percent' }
+                  )
+                  resources = @('_Total')
+                  metrics_collection_interval = 60
+                  }
+                  $metricsCollected['Memory'] = [ordered]@{
+                  measurement = @(
+                  [ordered]@{ name = '% Committed Bytes In Use'; rename = 'MEMORY_USED_PERCENT'; unit = 'Percent' },
+                  'Available MBytes'
+                  )
+                  metrics_collection_interval = 60
+                  }
+                  $metricsCollected['LogicalDisk'] = [ordered]@{
+                  measurement = @(
+                  [ordered]@{ name = '% Free Space'; rename = 'DISK_FREE_PERCENT'; unit = 'Percent' },
+                  [ordered]@{ name = '% Idle Time'; unit = 'Percent' }
+                  )
+                  resources = @('*')
+                  metrics_collection_interval = 60
+                  }
+                  $metricsCollected['Paging File'] = [ordered]@{
+                  measurement = @(
+                  [ordered]@{ name = '% Usage'; rename = 'SWAP_USED_PERCENT'; unit = 'Percent' }
+                  )
+                  resources = @('_Total')
+                  metrics_collection_interval = 60
+                  }
+                  $metricsCollected['Network Interface'] = [ordered]@{
+                  measurement = @(
+                  'Bytes Received/sec',
+                  'Bytes Sent/sec'
+                  )
+                  resources = @('*')
+                  metrics_collection_interval = 60
+                  }
+                  if ($WorkloadType -eq 'print') {
+                  $metricsCollected['Print Queue'] = [ordered]@{
+                  measurement = @(
+                  'Jobs',
+                  'Job Errors',
+                  'Not Ready Errors',
+                  'Out of Paper Errors'
+                  )
+                  resources = @('_Total')
+                  metrics_collection_interval = 60
+                  }
+                  }
+                  $cfg['metrics'] = [ordered]@{
+                  namespace = 'CWAgent'
+                  append_dimensions = [ordered]@{ InstanceId = '${aws:InstanceId}' }
+                  metrics_collected = $metricsCollected
+                  }
+                  $emittedSections += 'metrics'
+                  }
+                  $logsCollected = [ordered]@{}
+                  if ($fileList.Count -gt 0) {
+                  $logsCollected['files'] = [ordered]@{ collect_list = @($fileList.ToArray()) }
+                  }
+                  if ($eventList.Count -gt 0) {
+                  $logsCollected['windows_events'] = [ordered]@{ collect_list = @($eventList.ToArray()) }
+                  }
+                  $cfg['logs'] = [ordered]@{ logs_collected = $logsCollected }
+                  $emittedSections += 'logs'
+                  $cfgJson = $cfg | ConvertTo-Json -Depth 12
+                  [System.IO.File]::WriteAllText($cfgOutPath, $cfgJson, $utf8NoBom)
+                  $ourConfigWritten = $true
+                  Write-Output ('OK: configuration written to ' + $cfgOutPath + ' (' + $cfgJson.Length + ' chars, UTF-8 without BOM)')
+                  Write-Output ('     sections emitted: ' + ($emittedSections -join ', '))
+                  Write-Output ('     file entries: ' + $fileList.Count + ', windows_events entries: ' + $eventList.Count)
+                  # <<< END JSON-GEN
+                  } catch {
+                  Write-Output ('ERROR: unhandled failure before the apply stage -- ' + $_.Exception.Message)
+                  Show-ResidualChanges
+                  exit 1
+                  }
+                  # Region 9
+                  Write-Output '--- Validating generated JSON ---'
+                  $jsonValid = $false
+                  try {
+                  Get-Content -LiteralPath $ourConfigPath -Raw | ConvertFrom-Json | Out-Null
+                  $jsonValid = $true
+                  Write-Output 'OK: JSON parsed by ConvertFrom-Json'
+                  } catch {
+                  Write-Output ('ERROR: generated JSON is not parseable -- ' + $_.Exception.Message)
+                  }
+                  if (-not $jsonValid) {
+                  Write-Output 'INFO: no ctl action was attempted, so the agent is still running its previous configuration unchanged.'
+                  Show-ResidualChanges
+                  exit 1
+                  }
+                  Write-Output '--- Applying configuration ---'
+                  if ($ApplyMode -eq 'replace') {
+                  $ctlAction = 'fetch-config'
+                  } else {
+                  $ctlAction = 'append-config'
+                  }
+                  $appliedMarker = Join-Path $cwAgentConfigsDir $appliedMarkerName
+                  foreach ($stale in @(Get-ChildItem -LiteralPath $cwAgentConfigsDir -Filter '*.tmp' -ErrorAction SilentlyContinue)) {
+                  Remove-Item -LiteralPath $stale.FullName -Force -ErrorAction SilentlyContinue
+                  Write-Output ('INFO: removed stale temporary file ' + $stale.Name)
+                  }
+                  $applyThrew = $false
+                  $applyExit = 0
+                  try {
+                  & $cwAgentCtl -a $ctlAction -m ec2 -s -c ('file:' + $ourConfigPath)
+                  $applyExit = $LASTEXITCODE
+                  } catch {
+                  $applyThrew = $true
+                  $applyExit = $LASTEXITCODE
+                  Write-Output ('WARNING: ' + $ctlAction + ' raised an exception -- ' + $_.Exception.Message)
+                  }
+                  $appliedPresent = Test-Path -LiteralPath $appliedMarker
+                  $tmpCount = @(Get-ChildItem -LiteralPath $cwAgentConfigsDir -Filter '*.tmp' -ErrorAction SilentlyContinue).Count
+                  Write-Output ('ctl action used             : ' + $ctlAction)
+                  Write-Output ('ctl exit code              : ' + $applyExit)
+                  Write-Output ('ctl threw                  : ' + $applyThrew)
+                  Write-Output ('Configs\' + $appliedMarkerName + ' : ' + $appliedPresent)
+                  Write-Output ('Leftover .tmp files        : ' + $tmpCount)
+                  if ($applyThrew -or ($applyExit -ne 0) -or (-not $appliedPresent) -or ($tmpCount -gt 0)) {
+                  Write-Output ('ERROR: ' + $ctlAction + ' did not complete cleanly. A zero exit code alone is not proof - a JSON value-type or syntax fault can exit 0 or leave a .tmp behind.')
+                  if ($ApplyMode -eq 'replace') {
+                  if ($backupDir -and (Test-Path -LiteralPath $backupDir)) {
+                  Write-Output ('--- Restoring the pre-change configuration from ' + $backupDir + ' ---')
+                  Restore-AgentConfigBackup
+                  Write-Output ('Restored ' + $restoredFileCount + ' file(s) - re-applying with fetch-config')
+                  if (Test-Path -LiteralPath $cwAgentDefaultConfig) {
+                  try {
+                  & $cwAgentCtl -a fetch-config -m ec2 -s -c ('file:' + $cwAgentDefaultConfig)
+                  Write-Output ('Re-apply of the restored configuration exited ' + $LASTEXITCODE)
+                  } catch {
+                  Write-Output ('WARNING: re-apply of the restored configuration also failed -- ' + $_.Exception.Message)
+                  }
+                  } else {
+                  Write-Output ('WARNING: the restored set contains no ' + $cwAgentDefaultConfig + ' to re-apply. The restored Configs directory is in place; restart the agent with: & "' + $cwAgentCtl + '" -a start -m ec2')
+                  }
+                  } else {
+                  Write-Output 'WARNING: no backup available to restore.'
+                  }
+                  } else {
+                  Write-Output 'INFO: ApplyMode=append - the rollback withdraws ONLY our own configuration and leaves every pre-existing configuration in place. Restoring the backup here would re-impose a stale copy of another party''s configuration.'
+                  try {
+                  & $cwAgentCtl -a remove-config -m ec2 -s -c ('file:' + $ourConfigPath)
+                  Write-Output ('remove-config exit code    : ' + $LASTEXITCODE)
+                  } catch {
+                  Write-Output ('WARNING: remove-config raised an exception -- ' + $_.Exception.Message)
+                  }
+                  Write-Output 'INFO: NEVER run remove-config with -c all on these hosts - that deletes every configuration, including the pre-existing one.'
+                  if (Test-Path -LiteralPath $appliedMarker) {
+                  Write-Output ('WARNING: ' + $appliedMarker + ' is still present after remove-config. Remove it by hand and restart the agent: Remove-Item -LiteralPath "' + $appliedMarker + '" -Force; & "' + $cwAgentCtl + '" -a start -m ec2')
+                  } else {
+                  Write-Output ('OK: ' + $appliedMarkerName + ' is gone from Configs and -s restarted the agent on the remaining configurations.')
+                  }
+                  if ($backupDir) {
+                  Write-Output ('INFO: the pre-change state is backed up at ' + $backupDir + ' if a manual restore is ever needed.')
+                  }
+                  }
+                  Show-ResidualChanges
+                  exit 1
+                  }
+                  $applySucceeded = $true
+                  Write-Output ('OK: configuration applied with ' + $ctlAction)
+                  if (($ApplyMode -eq 'append') -and ($preExistingConfigCount -gt 0)) {
+                  Write-Output ('OK: the ' + $preExistingConfigCount + ' pre-existing configuration file(s) listed in the host probe were preserved.')
+                  }
+                  # Region 10
+                  Start-Sleep -Seconds 5
+                  Write-Output '--- Agent status (reported, NOT treated as proof) ---'
+                  try {
+                  & $cwAgentCtl -a status
+                  } catch {
+                  Write-Output ('WARNING: status call failed -- ' + $_.Exception.Message)
+                  }
+                  $agentSvc2 = Get-Service -Name 'AmazonCloudWatchAgent' -ErrorAction SilentlyContinue
+                  if ($agentSvc2) {
+                  Write-Output ('Service AmazonCloudWatchAgent: ' + $agentSvc2.Status)
+                  if ($agentSvc2.Status -ne 'Running') {
+                  Write-Output 'WARNING: agent service is not Running. The configuration is applied; the service may still be starting. Check the agent log below.'
+                  }
+                  } else {
+                  Write-Output 'WARNING: service AmazonCloudWatchAgent not found.'
+                  }
+                  Write-Output '--- Agent log, last 40 lines filtered for E! / W! ---'
+                  if (Test-Path -LiteralPath $cwAgentLog) {
+                  $agentTail = @(Get-Content -LiteralPath $cwAgentLog -Tail 40 -ErrorAction SilentlyContinue | Select-String -Pattern 'E!', 'W!', 'AccessDenied', 'ResourceNotFound')
+                  if ($agentTail.Count -eq 0) {
+                  Write-Output '    (no E!/W!/AccessDenied/ResourceNotFound lines in the last 40)'
+                  } else {
+                  foreach ($l in $agentTail) {
+                  Write-Output ('    ' + $l.Line)
+                  }
+                  }
+                  } else {
+                  Write-Output ('    agent log not found yet: ' + $cwAgentLog)
+                  }
+                  if ($printerCollectorActive -or $spoolCollectorActive) {
+                  Write-Output '--- Scheduled tasks ---'
+                  foreach ($t in @(Get-ScheduledTask -TaskPath $taskPath -ErrorAction SilentlyContinue)) {
+                  $ti = $t | Get-ScheduledTaskInfo
+                  Write-Output ('    ' + $t.TaskName + ' LastRunTime=' + $ti.LastRunTime + ' LastTaskResult=' + $ti.LastTaskResult + ' NextRunTime=' + $ti.NextRunTime)
+                  }
+                  foreach ($cl in @($printerStatusLog, $spoolErrorsLog, $collectorDiagLog)) {
+                  if (Test-Path -LiteralPath $cl) {
+                  $sz = (Get-Item -LiteralPath $cl).Length
+                  Write-Output ('--- ' + $cl + ' (' + $sz + ' bytes), first 5 lines ---')
+                  foreach ($l in @(Get-Content -LiteralPath $cl -TotalCount 5 -ErrorAction SilentlyContinue)) {
+                  Write-Output ('    ' + $l)
+                  }
+                  } else {
+                  Write-Output ('    not present: ' + $cl)
+                  }
+                  }
+                  }
+                  Write-Output '============================================================'
+                  Write-Output 'AI Log Analyst CW Agent deployment complete (Windows)'
+                  Write-Output ('   WorkloadType : ' + $WorkloadType)
+                  Write-Output ('   Environment  : ' + $WorkloadEnvironment)
+                  Write-Output ('   ApplyMode    : ' + $ApplyMode + ' (ctl action ' + $ctlAction + ')')
+                  Write-Output ('   Config       : ' + $ourConfigPath)
+                  Write-Output ('   Applied as   : ' + $appliedMarker)
+                  Write-Output ('   Sections     : ' + ($emittedSections -join ', '))
+                  Write-Output ('   Log groups configured by this run (' + $configuredGroups.Count + '):')
+                  foreach ($g in @($configuredGroups.ToArray() | Sort-Object -Unique)) {
+                  Write-Output ('     ' + $g)
+                  }
+                  Write-Output '   Retention on every group: 90 days (requires logs:PutRetentionPolicy on the instance profile, which is NOT part of CloudWatchAgentServerPolicy).'
+                  Write-Output '============================================================'
+
+Outputs:
+  SSMDocumentName:
+    Description: 'Name of the SSM Document for Windows CW Agent log config deployment'
+    Value: !Ref DeployCWAgentLogConfigWindows
