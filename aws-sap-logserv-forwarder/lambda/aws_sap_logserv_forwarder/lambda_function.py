@@ -63,7 +63,7 @@ SOURCE_BUCKET_ALLOWLIST = [
 # Buckets this function is permitted to read from. SOURCE_BUCKET_NAME (if set)
 # is treated as a pin against the event-supplied bucket, not a silent rewrite.
 # If this set is empty, source-bucket pinning is disabled (fail-open) and a
-# warning is emitted at cold start. See threat T11 (confused deputy).
+# warning is emitted at cold start. See the confused deputy risk.
 ALLOWED_SOURCE_BUCKETS = set(SOURCE_BUCKET_ALLOWLIST)
 if SOURCE_BUCKET_OVERRIDE:
     ALLOWED_SOURCE_BUCKETS.add(SOURCE_BUCKET_OVERRIDE)
@@ -89,7 +89,7 @@ FORWARD_AWS_LOGS = os.environ.get("FORWARD_AWS_LOGS", "true").lower() == "true"
 FORWARD_FWAAS_LOGS = os.environ.get("FORWARD_FWAAS_LOGS", "true").lower() == "true"
 ENVIRONMENT = os.environ.get("ENVIRONMENT", "prod")
 # When true, skip upload if the destination object already exists (idempotency
-# on SQS redelivery). See threat T14.
+# on SQS redelivery).
 SKIP_IF_EXISTS = os.environ.get("SKIP_IF_EXISTS", "true").lower() == "true"
 
 # --- Logging ---
@@ -298,7 +298,7 @@ def lambda_handler(event, context):
             # Process each S3 record in isolation. A failure on one record must
             # not abort processing of its siblings in the same SQS message.
             # process_file is idempotent (conditional write), so if the message
-            # is retried, already-copied siblings are not re-uploaded. (T14)
+            # is retried, already-copied siblings are not re-uploaded.
             try:
                 process_file(source_bucket, source_key)
                 records_processed += 1
@@ -308,7 +308,7 @@ def lambda_handler(event, context):
                 # burn invocations and re-process healthy siblings on each
                 # redelivery (poison-pill / retry storm). Filter and move on;
                 # the condition is logged and surfaced via the FilesFiltered
-                # metric. (T13 oversized, T15 undecompressable)
+                # metric. (oversized or undecompressable)
                 logger.error(
                     "Skipping object — permanent processing failure",
                     extra={
@@ -386,7 +386,7 @@ def parse_sqs_message(sqs_record):
         # Pin the source bucket: if an allowlist is configured, the bucket named
         # in the (attacker-influenceable) event must be on it. This is a reject,
         # not a silent rewrite — a mismatch means the event is not for us.
-        # Mitigates confused-deputy reads from arbitrary buckets (T11).
+        # Mitigates confused-deputy reads from arbitrary buckets.
         if ALLOWED_SOURCE_BUCKETS and bucket_name not in ALLOWED_SOURCE_BUCKETS:
             logger.warning(
                 "Rejected S3 event: source bucket not in allowlist",
@@ -501,7 +501,7 @@ def process_file(source_bucket, source_key):
 
     # Authoritative size check against the REAL object size, before reading the
     # body into memory. The event-supplied size is attacker-influenceable, so it
-    # cannot be trusted to gate the in-memory read. (T13)
+    # cannot be trusted to gate the in-memory read.
     response = s3.get_object(Bucket=source_bucket, Key=source_key)
     body = response["Body"]
     try:
@@ -511,7 +511,7 @@ def process_file(source_bucket, source_key):
             # ContentLength is a standard GET response header and should always
             # be present. If it is absent we cannot vet the size up front, so
             # read with a hard cap (max_bytes + 1) and reject if the object is
-            # larger — never do an unbounded read. (T13 fail-closed)
+            # larger — never do an unbounded read. (fail closed)
             content = body.read(max_bytes + 1)
             if len(content) > max_bytes:
                 raise FileTooLargeError(
@@ -546,7 +546,7 @@ def process_file(source_bucket, source_key):
             except DecompressionBombError as e:
                 # Permanent condition: the same object will always exceed the
                 # limit. Raise so the handler filters it (not counted as
-                # processed, not retried). (T13)
+                # processed, not retried).
                 logger.error(
                     "Decompression bomb detected — file skipped",
                     extra={
@@ -562,13 +562,13 @@ def process_file(source_bucket, source_key):
                 # A file that looked gzipped but won't decompress is corrupt or
                 # mislabeled. Do NOT silently store raw bytes as application/json
                 # (that mislabels/taints the destination). Fail the record so it
-                # is surfaced (DLQ) rather than persisted as valid JSON. (T15)
+                # is surfaced (DLQ) rather than persisted as valid JSON.
                 raise DecompressionFailedError(
                     f"gzip-signalled object failed to decompress: {e}"
                 ) from e
 
     # Upload to destination.
-    # Idempotency (T14): when SKIP_IF_EXISTS is set, use a conditional write
+    # Idempotency: when SKIP_IF_EXISTS is set, use a conditional write
     # (IfNoneMatch="*") so the PUT succeeds only if the key does not already
     # exist. This is atomic on the S3 side — unlike a HeadObject-then-Put it
     # closes the race between concurrent invocations processing the same object
