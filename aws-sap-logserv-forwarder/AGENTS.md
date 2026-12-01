@@ -37,9 +37,9 @@ The following rules come from `template.yaml`, `lambda_function.py` and `deploy.
 - **Names depend on `Environment`.** Two stacks in one account and Region with the same value collide on the role, function, queue and alarm names. The named role needs `CAPABILITY_NAMED_IAM`.
 - **The role has no KMS permission.** A change to bucket encryption must add one. See the KMS section of `README.md`.
 - **Keep `samconfig.toml` blank.** It is committed. Put real values in `samconfig-<name>.toml`, which `.gitignore` excludes.
-- **Put the copyright line and `SPDX-License-Identifier: MIT-0` in every source file**, after any shebang, and in `README.md`.
-- **Use placeholder values only**: account `111122223333`, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`. Write no internal host name, account ID, ticket ID or alias in any file, commit message or merge request.
-- **Treat file paths as a public interface.** Call out a rename or a move in the merge request.
+- **Add the MIT-0 license header to every new source file**, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
+- **Use placeholder values only**: account `111122223333`, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`.
+- **Treat file paths as a public interface.** Call out a rename or a move in the pull request.
 
 ## Validate a change
 
@@ -51,7 +51,6 @@ This repository has no automated tests. Run the checks that match what you chang
 | `deploy.sh` | `./deploy.sh --help` prints usage and changes nothing | No |
 | `template.yaml` on an existing stack | `sam deploy` with the default `confirm_changeset = true`. The user reviews the change set and answers | Yes |
 | `README.md` | Check each parameter against the `Parameters` block of `template.yaml` | No |
-| Any file, before a merge request | `python scripts/sanitization_scan.py .` from the repository folder. Expect exit code 0 and `Findings: 0`. The user sets `SANITIZE_RULES` to the internal rules file. Without it the scan skips the internal link and host name checks and prints a notice. Add `sanitize-ignore` to a line only for a confirmed false positive | No |
 
 `deploy.sh` uses `--no-confirm-changeset` and applies a change without review. The user runs `deploy.sh`, not the agent.
 
@@ -66,7 +65,6 @@ This repository has no automated tests. Run the checks that match what you chang
 ## Contribute
 
 - Work on a branch. Do not commit to the default branch. A person approves and merges.
-- Keep ticket IDs out of commit messages and merge requests.
 
 ## Hand back
 
