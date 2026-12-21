@@ -29,14 +29,14 @@ Parameters:
     Default: ""
     Description: >
       Name of the source SQS queue (as provided by SAP).
-      Example: sap-hec-clz-123456789012-us-east-1-hec99-xyz-queue
+      Example: sap-hec-clz-111122223333-us-east-1-hec99-xyz-queue
 
   SourceAwsAccountId:
     Type: String
     Default: ""
     Description: >
-      AWS account ID of the SAP RISE managed account that owns the source SQS queue and S3 bucket.
-      This is typically embedded in the bucket/queue name (e.g. 123456789012).
+      AWS account ID of the RISE with SAP managed account that owns the source SQS queue and S3 bucket.
+      This is typically embedded in the bucket/queue name (e.g. 111122223333).
 
   IncludeCategories:
     Type: String
@@ -127,7 +127,7 @@ Parameters:
     Default: ""
     Description: >
       IAM role/user ARNs allowed to read from the destination bucket (comma-separated).
-      Use specific role ARNs (e.g. arn:aws:iam::123456789012:role/MyRole) instead of
+      Use specific role ARNs (e.g. arn:aws:iam::111122223333:role/MyRole) instead of
       account-root principals for least-privilege cross-account access.
 
   EnableSQSTrigger:

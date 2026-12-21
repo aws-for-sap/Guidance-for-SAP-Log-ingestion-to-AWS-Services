@@ -4,7 +4,7 @@
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="sap-boundary" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;verticalAlign=top;fontStyle=1;fontSize=14;dashed=1;dashPattern=5 5;arcSize=8;" value="SAP RISE Managed Account" vertex="1">
+        <mxCell id="sap-boundary" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;verticalAlign=top;fontStyle=1;fontSize=14;dashed=1;dashPattern=5 5;arcSize=8;" value="RISE with SAP Managed Account" vertex="1">
           <mxGeometry height="700" width="440" x="40" y="80" as="geometry" />
         </mxCell>
         <mxCell id="cust-boundary" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;verticalAlign=top;fontStyle=1;fontSize=14;dashed=1;dashPattern=5 5;arcSize=8;" value="Customer AWS Account" vertex="1">

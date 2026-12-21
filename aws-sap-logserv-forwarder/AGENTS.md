@@ -3,7 +3,7 @@
 
 # AGENTS.md
 
-> **Purpose.** Written for an **AI agent working in a local clone** of this repository: changing a file, validating a change, or deploying the forwarder to test it. For domain knowledge and intake questions, load [`SKILLS.md`](SKILLS.md). For a human introduction, start with [`README.md`](README.md). Where this file and `template.yaml` disagree, `template.yaml` wins.
+> **Purpose.** Written for an AI agent that works in a local clone of this repository. The agent changes a file, validates a change, or deploys the forwarder to test it. For domain knowledge and intake questions, load [`SKILLS.md`](SKILLS.md). For a human introduction, start with [`README.md`](README.md). Where this file and `template.yaml` disagree, `template.yaml` wins.
 
 ## Find your way around
 
@@ -11,16 +11,16 @@ The repository is one AWS SAM application. The following table maps every top-le
 
 | Path | Contains | Organized by |
 |------|----------|--------------|
-| `template.yaml` | Parameters, conditions, IAM role, Lambda function, SQS event source mapping, destination bucket, dead-letter queue, three alarms | One SAM template |
+| `template.yaml` | Parameters, conditions, AWS Identity and Access Management (IAM) role, Lambda function, Amazon Simple Queue Service (Amazon SQS) event source mapping, destination bucket, dead-letter queue, three alarms | One SAM template |
 | `lambda/aws_sap_logserv_forwarder/lambda_function.py` | The only function source. Handler `lambda_function.lambda_handler` | Functions: parse, validate key, filter, process file |
 | `deploy.sh` | Wrapper that detects a new stack and runs the two-step first deployment | Bash script |
 | `samconfig.toml` | Default SAM build and deploy settings with blank values | One `default` environment |
-| `README.md` | Parameters, design decisions, security, cost | Sections |
+| `README.md` | Overview, deployment, parameters, configuration, verification, troubleshooting, design decisions, security, monitoring, cost, clean up | Sections |
 | `architecture.drawio` | Architecture diagram source | Single file |
 
 The repository has no test folder, no `docs/` folder and no `requirements.txt`. The function uses the `boto3` that the Python 3.12 runtime provides. A log category is a filter value in `lambda_function.py`, not a folder.
 
-## Rules that a change often breaks
+## Rules that a change can break
 
 The following rules come from `template.yaml`, `lambda_function.py` and `deploy.sh`. Each one fails without a clear error.
 
@@ -35,7 +35,7 @@ The following rules come from `template.yaml`, `lambda_function.py` and `deploy.
 - **The module reads `DEST_BUCKET_NAME` when it loads.** An import or test without this variable fails with `KeyError`.
 - **A new setting needs three edits.** Add the parameter and the `Environment.Variables` entry in `template.yaml`, then the README parameter table. `SKIP_IF_EXISTS`, `SOURCE_BUCKET_ALLOWLIST` and `MAX_DECOMPRESSED_SIZE_MB` are read by the code and have no template entry.
 - **Names depend on `Environment`.** Two stacks in one account and Region with the same value collide on the role, function, queue and alarm names. The named role needs `CAPABILITY_NAMED_IAM`.
-- **The role has no KMS permission.** A change to bucket encryption must add one. See the KMS section of `README.md`.
+- **The role has no KMS permission.** A change to bucket encryption must add one. See the "Use a customer-managed KMS key" section of `README.md`.
 - **Keep `samconfig.toml` blank.** It is committed. Put real values in `samconfig-<name>.toml`, which `.gitignore` excludes.
 - **Add the MIT-0 license header to every new source file**, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
 - **Use placeholder values only**: account `111122223333`, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`.
@@ -56,13 +56,17 @@ This repository has no automated tests. Run the checks that match what you chang
 
 ## Deploy safely
 
+Follow these rules before any deployment:
+
 - **Ask before you deploy.** The stack has no resource that bills by the hour. Cost grows with log volume and storage. `README.md` estimates about 27 to 39 USD in the first month and 110 to 120 USD each month at steady state, with metrics off.
 - **Recommend a non-production account.** The source queue and bucket belong to SAP, and access must exist first. See Prerequisites in `README.md`.
 - **No precheck script exists.** Read the `Parameters` block and confirm the five required values with the user.
-- **Cleanup is manual.** The destination bucket has `DeletionPolicy: Retain` and versioning. Deleting the stack leaves the bucket and its objects. `README.md` has no cleanup section.
+- **Cleanup is manual.** The destination bucket has `DeletionPolicy: Retain` and versioning. Deleting the stack leaves the bucket and its objects. The "Clean up" section of `README.md` describes the manual removal.
 - **Mutating commands stay with the user.** This covers `sam deploy`, `deploy.sh` and any stack or bucket change. Give the exact command and the parameters.
 
 ## Contribute
+
+Follow this rule when you change the repository:
 
 - Work on a branch. Do not commit to the default branch. A person approves and merges.
 

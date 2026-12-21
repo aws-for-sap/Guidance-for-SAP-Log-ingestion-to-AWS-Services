@@ -1,9 +1,9 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# SAP LogServ forwarder skill
+# AWS SAP LogServ Log Forwarder skill
 
-> **Purpose.** Written for an **AI agent**. If you are reading it yourself, start with [`README.md`](README.md). Load this file so that the agent can reason about the SAP LogServ forwarder: what it is, when it fits, and how to turn a requirement into a correct, validated deployment.
+> **Purpose.** Written for an **AI agent**. If you are reading it yourself, start with [`README.md`](README.md). Load this file to reason about the SAP LogServ forwarder. It covers what the forwarder is, when it fits, and how to turn a requirement into a correct, validated deployment.
 >
 > **Order of authority.** (1) The `Parameters` block of [`template.yaml`](template.yaml). (2) The matching section of [`README.md`](README.md). (3) The public documentation linked at the end of this file. (4) This file. Where a higher source and this file disagree, the higher source wins.
 >
@@ -15,7 +15,7 @@
 
 Match the request, then read the section that the table names. You do not need to read this file from start to finish.
 
-| The user asks | Go to | Read |
+| The user asks | Section | Read |
 |---------------|-------|------|
 | What is this, and how does it work | [What it is](#what-it-is) | Knowledge |
 | Is this the right tool for us | [When to use it](#when-to-use-it) | Knowledge |
@@ -34,11 +34,11 @@ Five rules always apply:
 
 ## What it is
 
-The forwarder is one AWS Lambda function. It reads Amazon S3 event notifications from a cross-account Amazon SQS queue that SAP owns. Each notification names a LogServ file in the SAP Customer Landing Zone bucket.
+The forwarder is one AWS Lambda function. It reads Amazon S3 event notifications from a cross-account Amazon Simple Queue Service (Amazon SQS) queue that SAP owns. Each notification names a LogServ file in the SAP Customer Landing Zone bucket.
 
 The function checks the key, applies the category filters, decompresses `.json.gz` files and writes plain `.json` objects to a destination bucket in the customer account. See the architecture and design sections of [`README.md`](README.md).
 
-The stack also creates an execution role, a dead-letter queue and three alarms. It can create the destination bucket with versioning, SSE-S3 encryption and a lifecycle rule.
+The stack also creates an AWS Identity and Access Management (IAM) execution role, a dead-letter queue and three alarms. It can create the destination bucket with versioning, SSE-S3 encryption and a lifecycle rule.
 
 ## Constraints that bite
 
@@ -55,23 +55,23 @@ Each item gives the constraint, the symptom and the fix.
 - **Size limits.** A file larger than `MaxFileSizeMB` is skipped. The function has 512 MB of memory, and the README sets the practical limit at less than about 400 MB.
 - **Skipped without retry.** An oversized object and a corrupt gzip file are logged and counted as filtered. They do not return to the queue.
 - **Write once.** A conditional write keeps the first copy of a key. A source file that SAP rewrites under the same key is not updated in the destination.
-- **Encryption.** The role has no KMS permission. See the KMS section of the README before you change the bucket encryption.
+- **Encryption.** The role has no KMS permission. See the "Use a customer-managed KMS key" section of the README before you change the bucket encryption.
 
 ## When to use it
 
-The forwarder fits a RISE with SAP landscape where LogServ is enabled and SAP has granted the customer account access to the CLZ bucket and queue. It suits teams that want filtered, decompressed logs in their own bucket for tools such as Amazon Athena or Amazon OpenSearch Service.
+The forwarder fits a RISE with SAP landscape where LogServ is enabled. SAP must have granted the customer account access to the CLZ bucket and queue. It suits teams that want filtered, decompressed logs in their own bucket for tools such as Amazon Athena or Amazon OpenSearch Service.
 
 It does not fit in these cases:
 
 - SAP has not granted queue and bucket access. Ask SAP first. The README names the service request.
 - The function must run inside a VPC. The template has no `VpcConfig`. The README lists the endpoints that a change needs.
-- Sustained volume is high enough that a container costs less. The README gives the signals in the CloudWatch metrics section.
+- Sustained volume is high enough that a container costs less. The README gives the signals in the "Analyze the Lambda cost" section.
 
 ## Intake
 
 Ask in the customer's words. Translate to parameters yourself. Each tier has a default and a flag in the hand-back.
 
-**Crucial.** The result is wrong on a guess. Ask, offer options, and proceed without an answer only if the user says so. Mark the part 🔴.
+**Required.** The result is wrong on a guess. Ask, offer options, and proceed without an answer only if the user says so. Mark the part 🔴.
 
 - Ask whether this is the first deployment of this stack in this account and Region. The answer decides the two-step path.
 - Ask for the source bucket name, the queue name and the SAP account ID that SAP gave the user (`SourceBucketName`, `SourceSqsQueueName`, `SourceAwsAccountId`).
@@ -98,6 +98,17 @@ Ask in the customer's words. Translate to parameters yourself. Each tier has a d
 - `DestPrefix`. Default: `logserv/`.
 - `AccessLogBucketName`. Default: blank.
 
+## Choose the deployment option
+
+The following table maps each need to the deployment option:
+
+| If the user needs | Use |
+|-------------------|-----|
+| A new stack and a new bucket | `deploy.sh --region <region> --profile <profile>`, or the two manual runs |
+| A new stack and an existing bucket | The two manual runs with `CreateDestBucket=false` in both |
+| A change to an existing stack | One `sam deploy` after `sam build`, with the change set reviewed |
+| More than one stack in one account | A distinct `Environment` value for each stack |
+
 ## Assembly order
 
 Read the page in the second column before you write the part in the third column.
@@ -106,7 +117,7 @@ Read the page in the second column before you write the part in the third column
 |------|------------|----------|------------|
 | 1 | Prerequisites in `README.md` | Confirmation that SAP granted access | None |
 | 2 | `Parameters` in `template.yaml` | The five required values | Step 1 |
-| 3 | Filtering in `README.md` | `IncludeCategories`, `ExcludeSubcategories`, the two forward switches | Step 2 |
+| 3 | "Filter the logs" in `README.md` | `IncludeCategories`, `ExcludeSubcategories`, the two forward switches | Step 2 |
 | 4 | Parameters table in `README.md` | Optional values | Step 2 |
 | 5 | Deployment in `README.md` | The run 1 and run 2 commands, or the update command | Steps 2 to 4 |
 
@@ -147,22 +158,13 @@ Review the change set that `sam deploy` shows. The repository sets `confirm_chan
 
 Read-only commands are different. You can run `sam build`, and `describe`, `list` and `get` calls when the user has set up the profile.
 
-## Choose the deployment option
-
-| If the user needs | Use |
-|-------------------|-----|
-| A new stack and a new bucket | `deploy.sh --region <region> --profile <profile>`, or the two manual runs |
-| A new stack and an existing bucket | The two manual runs with `CreateDestBucket=false` in both |
-| A change to an existing stack | One `sam deploy` after `sam build`, with the change set reviewed |
-| More than one stack in one account | A distinct `Environment` value for each stack |
-
 ## Hand back
 
 Deliver all five items:
 
 1. **The result**: the parameter set, the commands or the diff, with the checks that ran.
 2. **The deployment option and why.**
-3. **The residual manual steps** that no template can do: the SAP access grant, the request to add `fwaas/` to the notification configuration, the second deployment run, the SNS subscription for alarms and the read policy on an existing bucket.
+3. **The residual manual steps** that no template can do. These are the SAP access grant and the request to add `fwaas/` to the notification configuration. They also include the second deployment run, the SNS subscription for alarms and the read policy on an existing bucket.
 4. **The flag report**: every default or assumption, with the part it affects, marked 🔴, 🟡 or 🟢.
 5. **What cannot be observed here**, and why. For example, the content of the SAP queue and bucket.
 
@@ -186,6 +188,8 @@ Set `LogLevel` to `DEBUG` to see `Filtered out` lines. Report the finding in the
 
 ## Extend an existing deployment
 
+Follow these steps to change a deployment that exists:
+
 1. Read the existing configuration and follow its names and conventions.
 2. Run only the intake questions that the change needs.
 3. Check how the change interacts with what exists, for example `CreateDestBucket` on a stack that owns the bucket.
@@ -195,7 +199,7 @@ If the sample cannot do what the user asks, say so and name what can.
 
 ## Worked example
 
-> *We run SAP in RISE. SAP gave us a bucket and a queue. We want the HANA and Linux logs in our own bucket, and our analytics role must read them.*
+> *We run SAP with RISE with SAP. SAP gave us a bucket and a queue. We want the HANA and Linux logs in our own bucket, and our analytics role must read them.*
 
 **Translate.** `IncludeCategories=hana,linux`. The analytics role goes into `AllowedPrincipalArns`. The bucket is new, so `CreateDestBucket=true`.
 
@@ -209,6 +213,8 @@ If the sample cannot do what the user asks, say so and name what can.
 
 ## Quick-reference facts
 
+The following table lists the key facts:
+
 | Fact | Value |
 |------|-------|
 | Runtime and architecture | Python 3.12, arm64 |
@@ -221,7 +227,7 @@ If the sample cannot do what the user asks, say so and name what can.
 | Default reserved concurrency | 50 |
 | Dead-letter queue retention | 1209600 seconds (14 days) |
 | DLQ alarm | One or more visible messages in 5 minutes |
-| Error alarm | 10 or more errors in each of 2 periods of 5 minutes |
+| Error alarm | 10 or more errors in each of 2 consecutive periods of 5 minutes |
 | Throttle alarm | 5 or more throttles in 5 minutes |
 | Metrics namespace | `SAP/LogServ`, when `EmitMetrics=true` |
 | Retention default | 365 days. Transition to Intelligent-Tiering at 30 days |
@@ -229,12 +235,16 @@ If the sample cannot do what the user asks, say so and name what can.
 
 ## Authoritative references
 
+Use the following sources:
+
 - AWS SAM CLI: https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html
 - Lambda with Amazon SQS and partial batch responses: https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html
 - Amazon S3 conditional writes: https://docs.aws.amazon.com/AmazonS3/latest/userguide/conditional-writes.html
 - This repository: [`README.md`](README.md), [`AGENTS.md`](AGENTS.md)
 
 ## Revision history
+
+The following table lists the changes to this file:
 
 | Date | Change |
 |------|--------|

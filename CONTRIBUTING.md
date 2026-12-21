@@ -40,6 +40,24 @@ GitHub provides additional document on [forking a repository](https://help.githu
 [creating a pull request](https://help.github.com/articles/creating-a-pull-request/).
 
 
+## Rules for changes in this repository
+
+This repository has one folder for each solution, and root files that describe all of them. Each solution folder can have its own `AGENTS.md` with rules for that solution. Read it before you change anything in that folder.
+
+For every change, follow these rules:
+
+* Keep the folder names that the root `README.md` links to. If you rename or move a folder, say so in the pull request.
+* Use the root `LICENSE` as the only license file. Do not add a `LICENSE` file inside a solution folder.
+* Add the MIT-0 license header to each new source file, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
+* Use placeholder values only: account `111122223333`, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`, and CIDR `10.0.0.0/16`.
+* Each solution uses its own example VPC range (`10.20.0.0/16`, `10.30.0.0/16`, `10.31.0.0/16`), so that the examples do not overlap when you deploy several solutions in one account.
+* Keep the non-production notice at the top of the root `README.md`.
+* Do not commit secrets. The `.gitignore` file excludes `secrets.json`, `.env`, `*.pem`, and `*.key`. Do not weaken it.
+* Write a commit message that names the solution and the change, for example "Update forwarder README".
+
+The root files have no build, unit tests, or CI configuration. If you change a Markdown file, open each relative link and confirm that the target exists.
+
+
 ## Finding contributions to work on
 Looking at the existing issues is a great way to find something to contribute on. As our projects, by default, use the default GitHub issue labels (enhancement/bug/duplicate/help wanted/invalid/question/wontfix), looking at any 'help wanted' issues is a great place to start.
 
