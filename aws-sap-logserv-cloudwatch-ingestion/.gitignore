@@ -1,0 +1,29 @@
+# Python caches and test output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Virtual environment
+.venv/
+
+# Archives (local packaging output)
+*.gz
+*.tgz
+*.tar
+
+# Local files
+/logserv_config.yaml
+/log/
+*.bak
+
+# Local scanner state
+.holmes/
+
+# Local environment and secrets
+venv/
+.env
+.env.*
+!.env.example
+.DS_Store
+*.pem
+*.key
