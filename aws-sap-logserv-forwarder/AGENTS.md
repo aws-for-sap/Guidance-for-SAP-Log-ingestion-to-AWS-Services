@@ -17,6 +17,8 @@ The repository is one AWS SAM application. The following table maps every top-le
 | `samconfig.toml` | Default SAM build and deploy settings with blank values | One `default` environment |
 | `README.md` | Overview, deployment, parameters, configuration, verification, troubleshooting, design decisions, security, monitoring, cost, clean up | Sections |
 | `architecture.drawio` | Architecture diagram source | Single file |
+| `architecture.svg` | Architecture diagram in SVG format | Single file |
+| `architecture.tsx` | Scene file that generates the architecture diagram | Single file |
 
 The repository has no test folder, no `docs/` folder and no `requirements.txt`. The function uses the `boto3` that the Python 3.12 runtime provides. A log category is a filter value in `lambda_function.py`, not a folder.
 

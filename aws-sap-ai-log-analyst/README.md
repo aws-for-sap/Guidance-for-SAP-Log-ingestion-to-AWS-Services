@@ -23,11 +23,11 @@ This is AWS sample code that uses third-party models through Amazon Bedrock. Rea
 
 ## Architecture
 
-Figure 1: AWS SAP AI Log Analyst architecture
+Figure 1: SAP AI Log Analyst architecture for deployment option A (Amazon EC2)
 
-![AWS SAP AI Log Analyst on Amazon EC2 reads CloudWatch Logs, calls Amazon Bedrock and stores files in Amazon S3](architecture.png)
+![Architecture diagram of the SAP AI Log Analyst on Amazon EC2 with VPC endpoints and a NAT gateway](architecture.png)
 
-The figure shows the Amazon Elastic Compute Cloud (Amazon EC2) deployment option. The instance runs in a private subnet of a new Amazon Virtual Private Cloud (Amazon VPC) and has no inbound rules. The log groups can be in the analyst account or in another account. IAM roles are global, so the figure draws them outside the Region. The editable source of the figure is `architecture.drawio`. Dashed lines and boxes are optional.
+The figure shows the Amazon Elastic Compute Cloud (Amazon EC2) deployment option. The instance runs in a private subnet of a new Amazon Virtual Private Cloud (Amazon VPC) and has no inbound rules. Operators connect through AWS Systems Manager Session Manager. The interface endpoints carry the Session Manager traffic and the calls to Amazon Bedrock. The S3 gateway endpoint carries the access to the workspace bucket, where the instance reads its configuration and copies the run log. The NAT gateway carries the calls to Amazon SNS and the calls to other Regions. The log groups can be in the analyst account or in another account. Figure 1 shows a log account in another Region. The instance reaches it through the NAT gateway. An account in the same Region uses the interface endpoints. The figure draws the interface endpoints and the S3 gateway endpoint as one node at VPC level. The Amazon SNS topic is optional. The figure does not draw the model gateway, the SMTP relay, the security group or the IAM roles. The editable source of the figure is `architecture.drawio`. The files `architecture.svg` and `architecture.tsx` hold the vector copy and the scene that draws it.
 
 The numbered list describes the flow in the figure:
 
@@ -39,7 +39,7 @@ The numbered list describes the flow in the figure:
 6. It writes the report and the dashboard to the instance. It copies the run log to the Amazon S3 workspace bucket and can write data lake records.
 7. Optionally, it publishes the text report to an Amazon SNS topic. The topic emails the report recipients. Or the program sends the report by email through your Simple Mail Transfer Protocol (SMTP) relay.
 
-Session Manager, CloudWatch Logs, AWS STS and Amazon Bedrock in the same Region use interface VPC endpoints. Amazon S3 uses a gateway endpoint. Amazon SNS, Amazon Bedrock in another Region, PyPI and AWS CloudFormation use a NAT gateway. The note under the figure lists the NAT gateway, but the figure does not draw it.
+Session Manager, CloudWatch Logs, AWS STS and Amazon Bedrock in the same Region use interface VPC endpoints. Amazon S3 uses a gateway endpoint. Amazon SNS, Amazon Bedrock in another Region, PyPI and AWS CloudFormation use a NAT gateway. The figure draws these paths as the VPC endpoints and the NAT gateway.
 
 ### Deployment options
 
@@ -53,11 +53,11 @@ The table compares the three ways to run the analyst:
 
 In option B, the AgentCore Runtime container replaces the instance. A client invokes the runtime, and only the runtime execution role calls Amazon Bedrock. The component README in `deployment/agentcore/README.md` describes this option in detail.
 
-Figure 2: AWS SAP AI Log Analyst architecture for deployment option B
+Figure 2: SAP AI Log Analyst architecture for deployment option B (Amazon Bedrock AgentCore Runtime)
 
-![Option B architecture: a caller invokes the AgentCore runtime, which reads CloudWatch Logs and writes outputs to Amazon S3](deployment/agentcore/architecture-agentcore.png)
+![Architecture diagram of the SAP AI Log Analyst on Amazon Bedrock AgentCore Runtime, started by a client or a schedule](deployment/agentcore/architecture-agentcore.png)
 
-The second figure shows option B. Its editable source is `deployment/agentcore/architecture-agentcore.drawio`.
+The second figure shows option B. A client, a cron host or Amazon EventBridge Scheduler invokes the runtime. The runtime reads its configuration from the Amazon S3 workspace bucket. Operators upload the configuration to the bucket. It writes the report, the dashboard and the run log to the same bucket. It queries Amazon CloudWatch Logs in the analyst account and, through a reader role, in the SAP workload account. It invokes Amazon Bedrock to analyze the log text. Optionally, it publishes the report to an Amazon SNS topic that emails the report recipients. A client downloads the outputs from the bucket unless it runs with `--no-tail`. The figure does not draw this download. The figure does not draw the deploy path, the IAM roles or your model gateway. The editable source is `deployment/agentcore/architecture-agentcore.drawio`. The files `architecture-agentcore.svg` and `architecture-agentcore.tsx` in the same folder hold the vector copy and the scene.
 
 ### How a run works
 
@@ -91,6 +91,8 @@ The repository has this structure:
 ├── SKILLS.md                            # skill file for an AI agent that sets up the analyst
 ├── architecture.png                     # architecture figure
 ├── architecture.drawio                  # editable source of the figure
+├── architecture.svg                     # vector copy of the figure
+├── architecture.tsx                     # scene that draws the figure
 ├── ai-log-analyst-v5-8-5.py             # the program
 ├── ai-log-analyst-llm-prompt1-process-one-daily-log-chunk.txt
 ├── ai-log-analyst-llm-prompt2-process-multiple-log-summaries-into-one-final-summary.txt

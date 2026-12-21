@@ -31,11 +31,11 @@ The [AWS SAP AI Log Analyst](../aws-sap-ai-log-analyst/README.md) can analyze th
 
 The following diagram shows the connector, the AWS services that it uses, and the data flow.
 
-Figure 1: AWS SAP LogServ CloudWatch Ingestion architecture
+Figure 1: SAP LogServ CloudWatch ingestion architecture and data flow
 
-![Amazon EC2 connector in a private subnet reads SAP LogServ files from Amazon S3 and writes them to CloudWatch Logs](architecture.png)
+![Architecture diagram of an Amazon EC2 connector that reads SAP LogServ files and writes them to Amazon CloudWatch Logs](images/logserv-cloudwatch-ingestion-architecture.png)
 
-SAP LogServ delivers the log files to an S3 bucket in the RISE with SAP managed account. The connector runs in a private subnet of a new Amazon Virtual Private Cloud (Amazon VPC) in your account. The editable source of the diagram is [`architecture.drawio`](architecture.drawio).
+SAP LogServ delivers the log files to an S3 bucket in the RISE with SAP managed account. The connector runs in a private subnet of a new Amazon Virtual Private Cloud (Amazon VPC) in your account. The figure shows the case with one customer account and one AWS Region. SAP manages the SAP LogServ Data Landing Zone (DLZ), so the figure shows it outside your account. The editable source of the figure is [`images/logserv-cloudwatch-ingestion-architecture.drawio`](images/logserv-cloudwatch-ingestion-architecture.drawio). The same folder has an SVG copy and the TSX scene that draws the figure.
 
 The diagram shows the following flow:
 
@@ -76,8 +76,7 @@ The repository has the following files:
 README.md                                          this guide
 AGENTS.md                                          guide for AI agents that work in a clone
 SKILLS.md                                          domain knowledge and workflow for AI agents
-architecture.png                                   architecture diagram
-architecture.drawio                                editable source of the diagram
+images/                                            architecture figure: PNG, SVG, editable draw.io file and TSX scene
 deployment/logserv-cw-connector-ec2.yaml           CloudFormation template (EC2 deployment)
 logserv_cw_connector.py                            connector command-line entry point
 connector/                                         connector modules (connector/handler.py for Lambda)

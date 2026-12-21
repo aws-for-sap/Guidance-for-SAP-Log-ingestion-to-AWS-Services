@@ -26,11 +26,11 @@ The toolkit does not install the CloudWatch agent. It does not create IAM roles 
 
 The following figure shows the toolkit, the AWS services that it uses, and the flows between them.
 
-Figure 1: AWS SAP Log Analyst Toolkit architecture
+Figure 1: SAP AI Log Analyst toolkit architecture
 
-![Architecture of the toolkit: SSM documents configure the CloudWatch agent on SAP and Windows hosts for the AI Log Analyst](architecture.png)
+![Architecture diagram of the toolkit that configures the CloudWatch agent on SAP hosts for the SAP AI Log Analyst](architecture.png)
 
-An operator deploys two CloudFormation stacks, which create the two SSM documents. The operator runs the documents with AWS Systems Manager Run Command. On each host, the CloudWatch agent then sends log lines to the `/sap/` log groups in CloudWatch Logs. On the AI Log Analyst instance, cron runs the batch script, and the analyst reads the log groups. The toolkit creates no network resources, so the figure shows no VPC. The editable source of the figure is `architecture.drawio` in the root folder of the toolkit.
+An operator deploys two CloudFormation stacks, which create the two SSM documents. The operator runs the documents with AWS Systems Manager Run Command. On each host, the CloudWatch agent then sends log lines to the `/sap/` log groups in CloudWatch Logs with the `PutLogEvents` API. On the SAP AI Log Analyst instance, cron runs the batch script. The analyst reads the log groups with CloudWatch Logs Insights and calls Amazon Bedrock with `InvokeModel`. The figure shows the SAP hosts on Linux, the Windows hosts and the analyst as Amazon EC2 instances. The toolkit creates no network resources, so the figure shows no VPC. The root folder of the toolkit has the editable source `architecture.drawio`, the SVG copy `architecture.svg` and the scene `architecture.tsx`.
 
 The flow has the following steps:
 
@@ -61,6 +61,8 @@ scheduling/
   README.md                                    component reference
 architecture.drawio                            architecture diagram, editable source
 architecture.png                               architecture diagram, image
+architecture.svg                               architecture diagram, SVG copy
+architecture.tsx                               scene that draws the diagram (aws-archify)
 ```
 
 ## Prerequisites

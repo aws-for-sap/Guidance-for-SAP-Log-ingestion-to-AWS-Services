@@ -98,22 +98,28 @@ The **`_raw` field** contains the original log line content exactly as the sourc
 
 ## Architecture
 
-The following diagram shows how a log file moves from the RISE with SAP managed account to the destination bucket:
+The following figure shows how a log file moves from the SAP managed account to the destination bucket in your account.
 
-Figure 1: AWS SAP LogServ Log Forwarder architecture
+Figure 1: SAP LogServ log forwarder architecture
 
-![Architecture diagram of the log forwarder that copies SAP LogServ files from a cross-account queue to a bucket](architecture.png)
+![Architecture diagram of an AWS Lambda function that copies SAP LogServ log files to a destination bucket in your account](architecture.png)
+
+The figure shows one Region with two accounts. In the SAP managed account, the SAP LogServ Amazon S3 bucket sends an event to the SAP LogServ Amazon SQS queue. In your account, shown as the Staging account, the SAP LogServ Log Forwarder AWS Lambda function pulls the event from the queue. The function reads the log file from the SAP LogServ bucket and copies the decompressed result to the destination bucket. Amazon CloudWatch monitors the function. The CloudWatch alarms and the function logs are in the Staging account. The figure shows Amazon CloudWatch at Region level.
 
 SAP LogServ collects logs in the Data Landing Zone of the RISE with SAP managed account. The logs arrive as `json.gz` files in the CLZ S3 bucket. The bucket publishes an S3 event notification to the SQS queue for each new object.
 
-The diagram shows the following flow:
+The flow has the following steps:
 
 1. The SQS event source mapping delivers the S3 event notification from the SAP queue to the Lambda function in your account.
 2. The function validates the S3 key, checks the file size limit and reads the compressed file from the CLZ bucket across accounts.
 3. The function decompresses the file as a stream with a size cap and applies the category and subcategory filters.
-4. The function writes the decompressed `.json` object to the destination bucket under `logserv/<category>/<subcategory>/<year>/<month>/<day>/<filename>.json`.
-5. The function sends messages that it cannot process to the DLQ. It sends logs and the optional EMF metrics to CloudWatch.
-6. Downstream consumers that you list in `AllowedPrincipalArns` read the destination bucket.
+4. The function writes the decompressed `.json` object to the destination bucket. The key depends on the source prefix:
+   - `logserv/` objects keep their key: `logserv/<category>/<subcategory>/<year>/<month>/<day>/<filename>.json`.
+   - `AWSLogs/` objects get the destination prefix: `<DEST_PREFIX>AWSLogs/<path>/<filename>.json`.
+   - `fwaas/` objects get the destination prefix: `<DEST_PREFIX>fwaas/<path>/<filename>.json`.
+5. The function returns the messages that it cannot process to the source queue as batch item failures. It sends logs and the optional EMF metrics to CloudWatch.
+6. Downstream consumers that you list in `AllowedPrincipalArns` read the destination bucket. The figure does not show them.
+
 The stack in `template.yaml` creates the resources in the following table:
 
 | Resource | Details |
@@ -122,7 +128,7 @@ The stack in `template.yaml` creates the resources in the following table:
 | IAM execution role | Read access to the source bucket, write access to the destination bucket, scoped permissions on the source SQS queue and the DLQ |
 | SQS event source mapping | Created when `EnableSQSTrigger` is `true`. Uses `BatchSize`, `BatchWindow` and `ReportBatchItemFailures` |
 | Destination S3 bucket and bucket policy | Created when `CreateDestBucket` is `true`. The stack keeps the bucket when you delete the stack |
-| Dead-Letter Queue (DLQ) | Amazon SQS queue with 14-day message retention and SQS-managed encryption |
+| Dead-Letter Queue (DLQ) | Amazon SQS queue with 14-day message retention and SQS-managed encryption. The function uses it as its dead-letter queue for asynchronous invocations. The SQS event source mapping does not send messages to it |
 | Amazon CloudWatch alarms | Three alarms for the DLQ, Lambda errors and Lambda throttles |
 
 ## Repository layout
@@ -136,6 +142,8 @@ SKILLS.md                                     domain knowledge for an AI agent
 LICENSE                                       MIT-0 license
 architecture.png                              architecture diagram
 architecture.drawio                           editable source of the architecture diagram
+architecture.svg                              architecture diagram in SVG format
+architecture.tsx                              scene file that generates the architecture diagram
 template.yaml                                 AWS SAM template: parameters, IAM role, Lambda function, queue, bucket, alarms
 deploy.sh                                     deployment script that detects a first deployment
 samconfig.toml                                default AWS SAM build and deploy settings with blank values
@@ -248,7 +256,7 @@ The following table lists the parameters of the template:
 |-----------|----------|---------|-------------|
 | `Environment` | No | *(blank)* | Environment suffix appended to resource names (for example `dev` or `prod`). Leave blank for no suffix. |
 | `DestBucketName` | **Yes** | | Destination S3 bucket name for processed logs. |
-| `SourceBucketName` | **Yes** | | Source S3 bucket name (the CLZ staging bucket). Also acts as an allowlist: events naming a different bucket are rejected before the object is read. You can permit additional buckets with the `SOURCE_BUCKET_ALLOWLIST` environment variable. |
+| `SourceBucketName` | **Yes** | | Source S3 bucket name (the CLZ source bucket). Also acts as an allowlist: events naming a different bucket are rejected before the object is read. You can permit additional buckets with the `SOURCE_BUCKET_ALLOWLIST` environment variable. |
 | `SourceSqsQueueName` | **Yes** | | SQS queue name (as provided by SAP). The full ARN is constructed automatically using this name, the `SourceAwsAccountId`, and the deployment Region. Example: `sap-hec-clz-111122223333-us-east-1-hec99-xyz-queue` |
 | `SourceAwsAccountId` | **Yes** | | AWS account ID of the RISE with SAP managed account that owns the source SQS queue and S3 bucket. The ID is part of the bucket and queue name (for example `111122223333`). |
 | `IncludeCategories` | No | all | Comma-separated log categories to include. Leave blank to forward all categories (no filtering). When you specify categories, only the listed categories are forwarded. Unlisted categories are silently dropped. Options: `abap`, `dns`, `hana`, `linux`, `sap`, `scc`, `webdispatcher`, `bobj_bi`, `bobj_bods`, `bobj_sacagent`, `sybase`, `java`, `windows`. |

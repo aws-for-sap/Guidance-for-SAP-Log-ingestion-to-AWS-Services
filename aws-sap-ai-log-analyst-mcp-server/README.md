@@ -78,11 +78,11 @@ The data that the server returns was written by AI Log Analyst with third-party 
 
 The following diagram shows the server on Amazon Elastic Compute Cloud (Amazon EC2) and the optional Amazon Bedrock AgentCore Runtime path.
 
-Figure 1: AWS SAP AI Log Analyst MCP Server architecture
+Figure 1: SAP AI Log Analyst MCP server architecture
 
-![AI Log Analyst MCP Server on Amazon EC2 and AgentCore Runtime, reading an Amazon S3 data lake that AI Log Analyst writes](architecture.png)
+![Architecture diagram of the AI Log Analyst MCP Server on Amazon EC2 and AgentCore Runtime reading an Amazon S3 data lake](architecture.png)
 
-The MCP client on a user workstation reaches the server in one of two ways. On Amazon EC2, the client opens an AWS Systems Manager Session Manager port forwarding session to port `3077` on the instance loopback interface. The instance runs in a private subnet of its own Amazon Virtual Private Cloud (Amazon VPC), with no inbound rules. On AgentCore Runtime, the client calls the runtime over HTTPS with AWS Signature Version 4 (SigV4) or a JSON Web Token (JWT). Both paths read the data lake with list and get calls only. The editable source of the diagram is [`architecture.drawio`](architecture.drawio). The diagram does not show the S3 gateway endpoint, the NAT gateway, the IAM roles, or the workstation and container options.
+The MCP client on a user workstation reaches the server in one of two ways. On Amazon EC2, the client opens an AWS Systems Manager Session Manager port forwarding session to port `3077` on the instance loopback interface. The instance runs in a private subnet of its own Amazon Virtual Private Cloud (Amazon VPC), in one Availability Zone, with no inbound rules. On AgentCore Runtime, the client calls the runtime over HTTPS with AWS Signature Version 4 (SigV4) or a JSON Web Token (JWT). Both paths read the data lake with list and get calls only. The SAP AI Log Analyst in the figure is a separate sample and is not part of this repository. In the figure, it runs on Amazon EC2. It reads the logs that the SAP systems write to Amazon CloudWatch Logs. It sends the logs to a model in Amazon Bedrock for analysis. It then writes the results to the data lake. The editable source of the diagram is [`architecture.drawio`](architecture.drawio). The diagram does not show the S3 gateway endpoint, the NAT gateway, the IAM roles, or the workstation and container options.
 
 The data flows in the following steps:
 
@@ -122,7 +122,10 @@ requirements.txt                  # pinned Python dependencies
 .env.example                      # settings template
 AGENTS.md                         # rules for an AI agent that works in this repository
 SKILLS.md                         # skill file for an AI agent: what the server is and how to deploy it
-architecture.png                  # architecture diagram (source: architecture.drawio)
+architecture.png                  # architecture diagram
+architecture.drawio               # editable source of the diagram (draw.io)
+architecture.svg                  # SVG copy of the diagram
+architecture.tsx                  # scene that draws the diagram (aws-archify)
 ai-log-analyst-mcp-technical-reference.md         # tool parameters, internals and design rules
 ai-log-analyst-data-lake-structure-reference.md   # data lake format specification
 data-lake-contract.md                             # data lake rules that the code relies on

@@ -562,7 +562,8 @@ def process_file(source_bucket, source_key):
                 # A file that looked gzipped but won't decompress is corrupt or
                 # mislabeled. Do NOT silently store raw bytes as application/json
                 # (that mislabels/taints the destination). Fail the record so it
-                # is surfaced (DLQ) rather than persisted as valid JSON.
+                # is returned to the source queue as a batch item failure rather than
+                # persisted as valid JSON.
                 raise DecompressionFailedError(
                     f"gzip-signalled object failed to decompress: {e}"
                 ) from e

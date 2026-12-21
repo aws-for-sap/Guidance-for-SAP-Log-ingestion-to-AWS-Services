@@ -15,7 +15,7 @@ The following table lists the components and the account that runs each one:
 
 | Folder | Job | Runs in |
 |---|---|---|
-| `aws-sap-logserv-forwarder` | Copies SAP LogServ files to a staging bucket | Staging account |
+| `aws-sap-logserv-forwarder` | Copies SAP LogServ files to a destination bucket | Staging account |
 | `aws-sap-logserv-cloudwatch-ingestion` | Writes the staged records to Amazon CloudWatch Logs | Ingestion account |
 | `aws-sap-log-analyst-toolkit` | Configures the CloudWatch agent on SAP hosts and runs the analyst for many systems | The account that owns the SAP hosts |
 | `aws-sap-ai-log-analyst` | Queries CloudWatch Logs and analyzes the logs with Amazon Bedrock | Artificial intelligence operations (AIOps) account |
@@ -25,7 +25,7 @@ The following table lists the components and the account that runs each one:
 
 Use this pattern unless the customer gives a reason to use another one:
 
-1. Staging account: one for each Region that receives SAP LogServ data. It runs the forwarder and holds the staging bucket.
+1. Staging account: one for each Region that receives SAP LogServ data. It runs the forwarder and holds the destination bucket.
 2. Ingestion account: one for each Region. It runs the CloudWatch Ingestion connector and holds the log groups and the reader role.
 3. AIOps account: one for all Regions. It runs the analyst and the MCP server and holds the data lake.
 
@@ -61,7 +61,7 @@ Write a plan with these parts:
 
 1. The account map: for each component, the account type, the Region and the reason.
 2. The cross-account permissions: for each one, the source, the target, the action and the account where the customer creates it.
-3. The values to pass between accounts. These are the staging bucket name and Region and the connector instance role name. They also include the reader role Amazon Resource Name (ARN) of each Region and the data lake bucket and prefix.
+3. The values to pass between accounts. These are the destination bucket name and Region and the connector instance role name. They also include the reader role Amazon Resource Name (ARN) of each Region and the data lake bucket and prefix.
 4. The settings that depend on the layout. These are the workload name with the Region in it, the assumed role Region, the Amazon Bedrock Region and the analyst schedule of each Region.
 5. The open decisions and who must answer them.
 6. The deployment order: staging account, then ingestion account, then AIOps account. Create each cross-account permission after the role that it names exists, and test each step before the next one.

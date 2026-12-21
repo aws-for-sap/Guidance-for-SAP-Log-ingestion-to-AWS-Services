@@ -9,9 +9,11 @@ In this option, the analyst runs as a container on Amazon Bedrock AgentCore Runt
 
 ## How it works
 
-Figure 1: AWS SAP AI Log Analyst architecture for deployment option B
+Figure 1: SAP AI Log Analyst architecture for deployment option B (Amazon Bedrock AgentCore Runtime)
 
-![Option B architecture: a caller invokes the AgentCore runtime, which reads CloudWatch Logs and writes outputs to Amazon S3](architecture-agentcore.png)
+![Architecture diagram of the SAP AI Log Analyst on Amazon Bedrock AgentCore Runtime, started by a client or a schedule](architecture-agentcore.png)
+
+The figure shows one run. A client, a cron host or Amazon EventBridge Scheduler invokes the runtime. The runtime reads its configuration from the Amazon S3 workspace bucket and writes the report, the dashboard and the run log to it. Operators upload the configuration to the bucket. It queries Amazon CloudWatch Logs in the analyst account and, through a reader role, in the SAP workload account. It invokes Amazon Bedrock and, optionally, publishes the report to an Amazon Simple Notification Service (Amazon SNS) topic. A client downloads the outputs from the bucket unless it runs with `--no-tail`. The figure does not draw this download. The figure does not draw the deploy path or the IAM roles.
 
 A run follows these steps:
 
@@ -30,6 +32,7 @@ The folder holds these files:
 
 | Path | Purpose |
 |---|---|
+| `architecture-agentcore.png`, `.drawio`, `.svg`, `.tsx` | The figure in the section How it works, its editable source, its vector copy and the scene that draws it |
 | `configure_launch.py` | Starter toolkit launcher. It builds the ARM64 image and creates or updates the runtime |
 | `stage/agentcore_entrypoint.py` | Entrypoint wrapper that implements the AgentCore contract and runs the program |
 | `stage/requirements.txt` | Pinned container dependencies: boto3, PyYAML, requests, drain3 and bedrock-agentcore |
@@ -65,7 +68,7 @@ These rules apply:
 - Keep the local `/tmp` path in `log_locations`, so that the run log is complete. The program builds the log locally and uploads it.
 - The S3 locations must be under `ai-log-analyst/` in a bucket that R1 can write.
 - The sample `sample-config/my-workload.yaml` names the reader role `ai-log-analyst-cw-reader`, the role that the README creates. Replace `<SOURCE_ACCT>` with the log account ID, or remove the line when all log groups are in the host account.
-- Direct email is not available, because the container has no mail transfer agent. Use Amazon Simple Notification Service (Amazon SNS) instead.
+- Direct email is not available, because the container has no mail transfer agent. Use Amazon SNS instead.
 
 ## IAM roles
 

@@ -29,13 +29,13 @@ Figure 1: Recommended deployment pattern for two Regions
 
 ![Architecture diagram of a staging account and an ingestion account for each Region and one AIOps account.](images/recommended-deployment-pattern.svg)
 
-The figure shows two Regions. In each Region, SAP delivers log files to an SAP managed Amazon S3 bucket and sends events to an Amazon SQS queue. The AWS SAP LogServ Log Forwarder in the staging account reads the queue. It reads each file from the SAP managed bucket and copies the file to a staging bucket. The AWS SAP LogServ CloudWatch Ingestion connector in the ingestion account assumes a reader role in the staging account. It reads the staging bucket and writes the records to Amazon CloudWatch Logs. One artificial intelligence operations (AIOps) account runs the AWS SAP AI Log Analyst and the AWS SAP AI Log Analyst MCP Server. The analyst assumes a reader role in each ingestion account and queries the log groups. It calls Amazon Bedrock to analyze the logs and writes its results to an Amazon S3 data lake in the AIOps account. An MCP client or AIOps agent reads the data lake through the MCP server. In the figure, the connector, the analyst and the MCP server run on Amazon EC2. Green arrows show access to Amazon S3, and blue arrows show other calls. Each label names the action. A read arrow points to the resource that is read.
+The figure shows two Regions. In each Region, SAP delivers log files to an SAP managed Amazon S3 bucket and sends events to an Amazon SQS queue. The AWS SAP LogServ Log Forwarder in the staging account reads the queue. It reads each file from the SAP managed bucket and copies the file to the destination bucket. The AWS SAP LogServ CloudWatch Ingestion connector in the ingestion account assumes a reader role in the staging account. It reads the destination bucket and writes the records to Amazon CloudWatch Logs. One artificial intelligence operations (AIOps) account runs the AWS SAP AI Log Analyst and the AWS SAP AI Log Analyst MCP Server. The analyst assumes a reader role in each ingestion account and queries the log groups. It calls Amazon Bedrock to analyze the logs and writes its results to an Amazon S3 data lake in the AIOps account. An MCP client or AIOps agent reads the data lake through the MCP server. In the figure, the connector, the analyst and the MCP server run on Amazon EC2. Green arrows show access to Amazon S3, and blue arrows show other calls. Each label names the action. A read arrow points to the resource that is read.
 
 The following table shows where to deploy each component:
 
 | Component | Recommended account | Number of accounts | Why |
 |---|---|---|---|
-| AWS SAP LogServ Log Forwarder | Staging account | One for each Region | The account holds the staging bucket and receives the SAP events for that Region. Only the connector needs to read the bucket. |
+| AWS SAP LogServ Log Forwarder | Staging account | One for each Region | The account holds the destination bucket and receives the SAP events for that Region. Only the connector needs to read the bucket. |
 | AWS SAP LogServ CloudWatch Ingestion | Ingestion account | One for each Region | The account holds the log groups and the reader role for that Region. Queries and retention apply to the log groups in the same Region. |
 | AWS SAP AI Log Analyst and AWS SAP AI Log Analyst MCP Server | AIOps account | One for all Regions | The analyst reads the log groups of every Region through reader roles. The data lake gives the MCP server one view across Regions. |
 
@@ -47,7 +47,7 @@ The accounts connect through two permissions. Create both permissions with least
 
 | From | To | Permission | Created in |
 |---|---|---|---|
-| Connector instance role in the ingestion account | Staging bucket in the staging account | A reader role that the connector instance role can assume. The role allows read access to the LogServ prefix. Set its ARN in `source.role_arn` | Staging account |
+| Connector instance role in the ingestion account | Destination bucket in the staging account | A reader role that the connector instance role can assume. The role allows read access to the LogServ prefix. Set its ARN in `source.role_arn` | Staging account |
 | Analyst instance role in the AIOps account | Log groups in the ingestion account | A reader role that the analyst instance role can assume. The role allows Amazon CloudWatch Logs Insights queries on the `/sap-logserv/*` log groups of that Region | Ingestion account |
 
 The MCP server reads only the data lake bucket in the AIOps account. It does not need access to the staging account or the ingestion account.

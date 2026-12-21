@@ -17,7 +17,7 @@ The following table maps the folders of the repository:
 | `cloudwatch-agent/windows-print/` | The generated, deployable template `ai-log-analyst-cw-agent-ssm-windows.yaml` and `README.md` | One deployable file, built from `source/` |
 | `cloudwatch-agent/windows-print/source/` | Commented source template and the build scripts. For maintainers | Source, build, checks |
 | `scheduling/` | `ai-log-analyst-run-batch` (Bash), `ai-log-analyst-batch.crontab.example`, `README.md` | One script and one example |
-| `architecture.drawio`, `architecture.png` | The architecture figure. The `.drawio` file is the editable source | One pair |
+| `architecture.drawio`, `architecture.png`, `architecture.svg`, `architecture.tsx` | The architecture figure. The `.drawio` file is the editable source. The `.tsx` file is the scene that draws it. Keep the four files in step | One set of four |
 
 A SAP workload is a parameter of a document, not a new folder.
 
