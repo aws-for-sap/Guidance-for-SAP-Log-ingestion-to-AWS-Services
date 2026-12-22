@@ -179,7 +179,7 @@ URL-encode the ARN: `:` becomes `%3A` and `/` becomes `%2F`. Grant callers only 
 }
 ```
 
-**JWT.** Clients send `Authorization: Bearer <token>` from your identity provider to the same endpoint. A request without a token gets `401` with a `WWW-Authenticate` header that points to the runtime's OAuth metadata, so OAuth-capable MCP clients can discover the identity provider.
+**JWT.** Clients send `Authorization: Bearer <token>` from your identity provider to the same endpoint. A request without a token gets `401` with a `WWW-Authenticate` header. The header points to the OAuth metadata of the runtime. OAuth-capable MCP clients use it to discover the identity provider.
 
 **AWS Quick in the browser.** AWS documents this pattern in [Connect an AgentCore Runtime hosted MCP server to Amazon Quick](https://aws.amazon.com/blogs/machine-learning/connect-an-agentcore-runtime-hosted-mcp-server-to-amazon-quick/). AgentCore Gateway sits in front of the runtime. Amazon Cognito handles inbound authorization from AWS Quick, and OAuth runs from the Gateway to the runtime. Then register the Gateway as an MCP integration in AWS Quick, create a chat agent, and paste `../../clients/aws-quick-agent-instructions.md` into its instructions.
 
@@ -191,7 +191,7 @@ Ask the client to list the workloads in the data lake. The answer shows each wor
 
 The server behaves as follows on AgentCore:
 
-- **Each session gets its own microVM.** AgentCore sends requests with the same session ID to the same microVM, so a chat keeps its warm caches. A new session starts cold. The first call lists the runs of the workloads (a few seconds for each workload). Pattern questions build the index they need within the call.
+- **Each session gets its own microVM.** AgentCore sends requests with the same session ID to the same microVM. A chat then keeps its warm caches. A new session starts cold. The first call lists the runs of the workloads (a few seconds for each workload). Pattern questions build the index they need within the call.
 - **The cache is temporary.** `/tmp/index_cache` disappears with the microVM. Nothing is written to S3.
 - **No `/ping` route.** AWS recommends a `/ping` health check endpoint for runtimes. This server does not add one; AgentCore's MCP protocol works without it.
 - **Same tools and answers** as on a workstation. The server instructions and tool descriptions are unchanged.

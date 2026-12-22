@@ -46,7 +46,7 @@ A tool is a module in `tools/` and a registration in `server.py`. A deployment o
 - **Add the MIT-0 license header to every new source file**, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
 - **Use placeholder values only.** Give each account its own example ID. AIOps account `111122223333`, SAP managed account `222233334444`, Ingestion account `444455556666`, SAP systems account `555566667777`, Staging account `777788889999`, MCP server account `888899990000`. Use bucket `amzn-s3-demo-bucket`, Region `us-east-1` and domain `example.internal`.
 - **Do not edit `ai-log-analyst-data-lake-structure-reference.md` here.** It is a copy of the file with the same name in the [`aws-sap-ai-log-analyst` folder](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst) of the guidance repository. Make the change in that folder, then copy the file over this one.
-- **Treat file paths as a public interface.** `README.md` and the deployment guides link to files by path, including the template and the files in `clients/`. Call out a rename or a move in the pull request.
+- **Treat file paths as a public interface.** `README.md` and the deployment guides link to files by path. This includes the template and the files in `clients/`. Call out a rename or a move in the pull request.
 
 ## Validate a change
 

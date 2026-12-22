@@ -56,7 +56,7 @@ These constraints apply to every answer:
 - **Counts from reports are report mentions.** They are not log events.
 - **Severity in compressed logs is an early classification.** The final severity is in the analysis report.
 - **A missing compressed-logs file is legitimate.** SAP AI Log Analyst writes it only when compression ran. Check `has_compressed_logs` and the gap reason.
-- **The local index folder is not keyed by bucket.** Pointing the server at a second data lake with the same `INDEX_DIR` mixes the catalog of both. Use one folder for each data lake.
+- **The local index folder is not keyed by bucket.** A second data lake with the same `INDEX_DIR` mixes the catalog of both data lakes. Use one folder for each data lake.
 - **HTTP has no token.** Every program that reaches `127.0.0.1` can call the server. On a workstation, use stdio.
 - **AWS Quick in the browser cannot reach a server on a workstation or a private EC2 instance.** It needs AgentCore Runtime with OAuth.
 

@@ -58,7 +58,7 @@ The server has the following features:
 
 - **Reports first.** `get_issues` merges the issues from every report in a window, across runs and up to 10 systems, in one call. It ranks them, lists the issues that several systems share, and names the log groups that were not analyzed.
 - **Detailed log searches.** Search, a time-ordered timeline, a before and after comparison and patterns across days all read the compressed logs.
-- **Any data lake contents.** Runs of any length and frequency, overlapping runs and runs that are added, replaced or deleted at any time all work.
+- **Any data lake contents.** Runs of any length and frequency work. Overlapping runs work. Runs that are added, replaced or deleted at any time work.
 - **Each event counted once.** Where runs cover the same log group and time, events are not counted twice.
 - **Coverage gaps reported.** Every answer says what it covers and why the rest is missing. A gap means no data. It does not mean "no issues".
 - **Bounded cost per call.** Each call reads a fixed amount of data, newest first, and says when an answer is partial.
@@ -463,7 +463,7 @@ Continue with [Verify the deployment](#verify-the-deployment).
 The following component guides sit next to their deployment files:
 
 - **Container.** The repository does not ship an image or a build file. Build one to your own standards with a non-root user. Set `MCP_CONTAINER_MODE=1` inside the container only, and publish the port to `127.0.0.1` only. For the image requirements, the environment and Docker Compose settings, see the [container guide](deployment/container/README.md).
-- **AgentCore Runtime.** Create an execution role with the read-only policy, set the runtime environment variables, and deploy with the AgentCore CLI or an ARM64 image. Clients connect through `mcp-proxy-for-aws` (IAM) or with a bearer token (JWT). For AWS Quick in the browser, put AgentCore Gateway with Amazon Cognito in front of the runtime. For the steps, see the [AgentCore Runtime guide](deployment/agentcore/README.md).
+- **AgentCore Runtime.** Create an execution role with the read-only policy. Set the runtime environment variables. Deploy with the AgentCore CLI or an ARM64 image. Clients connect through `mcp-proxy-for-aws` (IAM) or with a bearer token (JWT). For AWS Quick in the browser, put AgentCore Gateway with Amazon Cognito in front of the runtime. For the steps, see the [AgentCore Runtime guide](deployment/agentcore/README.md).
 
 ### Read a data lake in another account
 
@@ -584,7 +584,7 @@ Merge the following statements into the existing policy:
 Check the following points for this option:
 
 - **Name a specific role.** Do not use `arn:aws:iam::888899990000:root`, so that only the server can read.
-- **Explicit Deny statements win.** A Deny in the existing policy, for example one limited to an organization or a VPC endpoint, overrides these Allow statements.
+- **Explicit Deny statements win.** A Deny in the existing policy overrides these Allow statements. An example is a Deny limited to an organization or a VPC endpoint.
 - **SSE-KMS.** Add a statement to the key policy that allows the server role `kms:Decrypt`. You cannot use the AWS managed key `aws/s3` from another account.
 - **Object ownership.** If another account wrote objects and the bucket still uses ACLs, set Object Ownership to **Bucket owner enforced**.
 - **Both sides.** The server role in the MCP server account also needs the read-only policy for the bucket. The EC2 stack adds it from `DataLakeBucket`, `DataLakePrefix` and `DataLakeRegion`. On AgentCore Runtime and a workstation, attach the policy to the role yourself.

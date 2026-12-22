@@ -6,7 +6,7 @@
 **Applies to:** SAP AI Log Analyst v5.8.5
 **Record schema version:** `1.0`
 
-This document describes the structure and contents of the Amazon S3 data lake that SAP AI Log Analyst writes when its data lake output is enabled. Use it to understand what is stored in each folder and file. With this knowledge, you or an AI assistant can find runs, read analysis results and answer questions about your workloads. AI assistants include AWS Quick and Claude Code. You do not need to run the tool again.
+This document describes the structure and contents of the Amazon S3 data lake. SAP AI Log Analyst writes the data lake when its data lake output is enabled. Use it to understand what is stored in each folder and file. With this knowledge, you or an AI assistant can find runs, read analysis results and answer questions about your workloads. AI assistants include AWS Quick and Claude Code. You do not need to run the tool again.
 
 > **Tip for AI assistants:** Give the assistant this document and the S3 location of your data lake. Sections 2 to 5 describe the folders and every field. Section 6 describes recommended ways to query the data. Section 7 lists common pitfalls.
 

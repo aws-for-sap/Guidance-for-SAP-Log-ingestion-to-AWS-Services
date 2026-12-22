@@ -265,7 +265,7 @@ Annotators hold content-specific knowledge and are kept out of the core logic.
 - They add a `context` note to matching items and a `context_notes` digest to the result.
 - They never change counts, ranking, selection or filtering.
 - `ANNOTATORS` is a comma-separated list. The default is `sap_hana`; `none` disables them all.
-- `sap_hana` notes SAP HANA dump-file sections and says whether a runtime dump was requested in the same run (a diagnostic snapshot rather than a crash).
+- `sap_hana` notes SAP HANA dump-file sections. It says whether a runtime dump was requested in the same run. A runtime dump is a diagnostic snapshot and not a crash.
 
 ### 4.9 Caching summary
 
@@ -422,7 +422,7 @@ Answers "what changed after X?" without the caller naming messages.
 - A burst of unique preserved lines from one entry (such as a startup trace) is grouped into one item with a `lines` count.
 
 **How messages are compared:**
-- Every message of severity `min_severity` or higher is compared by occurrences per hour of **covered** log time (`hours_with_data`), so gaps do not look like drops.
+- Every message of severity `min_severity` or higher is compared by occurrences per hour of **covered** log time (`hours_with_data`). Gaps then do not look like drops.
 - The before window is extended backward to at least `min_before_hours` (0 to 744), keeping `before_end` fixed. `before.extended_from` shows the original start. Pass 0 for a deliberately short baseline.
 - New and gone candidates are also matched by word skeleton and template wildcards. A message that appears as a raw line in one window and a template in the other is not reported as new or gone.
 - A new or gone item whose word set overlaps a message in the other window by at least 0.9 (Jaccard) gets `similar_persisting {message, count, per_hour, word_overlap}`. Treat it as ongoing.

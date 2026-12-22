@@ -6,7 +6,7 @@
 **Applies to:** SAP AI Log Analyst v5.8.5
 **Record schema version:** `1.0`
 
-This document describes the structure and contents of the Amazon S3 data lake that SAP AI Log Analyst writes when its data lake output is enabled. Use it to understand what is stored in each folder and file. With this knowledge, you or an AI assistant can find runs, read analysis results and answer questions about your workloads. AI assistants include AWS Quick and Claude Code. You do not need to run the tool again.
+This document describes the Amazon S3 data lake that SAP AI Log Analyst writes when its data lake output is enabled. It covers the structure and contents. Use it to understand what is stored in each folder and file. With this knowledge, you or an AI assistant can find runs, read analysis results and answer questions about your workloads. AI assistants include AWS Quick and Claude Code. You do not need to run the tool again.
 
 > **Tip for AI assistants:** Give the assistant this document and the S3 location of your data lake. Sections 2 to 5 describe the folders and every field. Section 6 describes recommended ways to query the data. Section 7 lists common pitfalls.
 
@@ -209,7 +209,7 @@ The following table describes the fields of a manifest record:
 
 Note the following about manifests:
 
-- A log group that appears in the configuration more than once (for example, with different log stream filters) can appear more than once in `log_groups`. Group by `name` to get one row per log group.
+- A log group that is in the configuration twice can appear twice in `log_groups`. An example is a log group with different log stream filters. Group by `name` to get one row per log group.
 - `log_lines: 0` together with `cross_account: true` and `account_id: "unknown"` indicates that the analyst failed to assume the cross-account role. The analysis record's `footnotes` field then contains a message stating that the log group was skipped.
 
 ---

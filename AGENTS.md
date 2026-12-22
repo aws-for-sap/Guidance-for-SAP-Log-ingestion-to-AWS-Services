@@ -68,7 +68,7 @@ Ask these questions in order. Ask one question at a time and wait for the answer
 Apply these rules to the answers:
 
 - If the customer does not use SAP LogServ, use the pattern without SAP LogServ. Skip the Staging account, the forwarder and the connector. The customer needs a SAP systems account, an Ingestion account and one AIOps account.
-- If the SAP systems account and the Ingestion account differ, use `LogsTargetRoleArn` in both toolkit SSM documents with a writer role in the Ingestion account. Give the three required items from the section on the pattern without SAP LogServ. Or recommend that the customer merges the two accounts.
+- If the SAP systems account and the Ingestion account differ, use `LogsTargetRoleArn` in both toolkit SSM documents. Use a writer role in the Ingestion account. Give the three required items from the section on the pattern without SAP LogServ. Or recommend that the customer merges the two accounts.
 - If the customer has one Region, no residency limit, one team and a small landscape, offer the single-account option. Name what it gives up.
 - If the customer has more than one Region and no residency limit, recommend the pattern in this file.
 - If a residency rule keeps data in each Region, place the analyst, its data lake and an MCP server in each Region. Merge the Ingestion account and the AIOps account for each Region. Tell the customer that this option has no single cross-Region view.

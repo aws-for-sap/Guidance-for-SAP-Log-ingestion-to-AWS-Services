@@ -1,6 +1,6 @@
 # Contributing Guidelines
 
-Thank you for your interest in contributing to our project. Whether it's a bug report, new feature, correction, or additional
+Thank you for your interest in contributing to our project. Whether it is a bug report, new feature, correction, or additional
 documentation, we greatly value feedback and contributions from our community.
 
 Please read through this document before submitting any issues or pull requests to ensure we have all the necessary
@@ -11,12 +11,12 @@ information to effectively respond to your bug report or contribution.
 
 We welcome you to use the GitHub issue tracker to report bugs or suggest features.
 
-When filing an issue, please check existing open, or recently closed, issues to make sure somebody else hasn't already
+When filing an issue, please check existing open, or recently closed, issues to make sure somebody else has not already
 reported the issue. Please try to include as much information as you can. Details like these are incredibly useful:
 
 * A reproducible test case or series of steps
 * The version of our code being used
-* Any modifications you've made relevant to the bug
+* Any modifications you made relevant to the bug
 * Anything unusual about your environment or deployment
 
 
@@ -24,7 +24,7 @@ reported the issue. Please try to include as much information as you can. Detail
 Contributions via pull requests are much appreciated. Before sending us a pull request, please ensure that:
 
 1. You are working against the latest source on the *main* branch.
-2. You check existing open, and recently merged, pull requests to make sure someone else hasn't addressed the problem already.
+2. You check existing open, and recently merged, pull requests to make sure someone else has not addressed the problem already.
 3. You open an issue to discuss any significant work - we would hate for your time to be wasted.
 
 To send us a pull request, please:
@@ -50,7 +50,7 @@ For every change, follow these rules:
 * Use the root `LICENSE` as the only license file. Do not add a `LICENSE` file inside a component folder.
 * Add the MIT-0 license header to each new source file, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
 * Use placeholder values only: the example account IDs in the table in `README.md`, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`, and CIDR `10.0.0.0/16`.
-* Each component uses its own example VPC range (`10.20.0.0/16`, `10.30.0.0/16`, `10.31.0.0/16`), so that the examples do not overlap when you deploy several components in one account.
+* Each component uses its own example VPC range (`10.20.0.0/16`, `10.30.0.0/16`, `10.31.0.0/16`). The examples do not overlap when you deploy several components in one account.
 * Keep the non-production notice at the top of the root `README.md`.
 * Do not commit secrets. The `.gitignore` file excludes `secrets.json`, `.env`, `*.pem`, and `*.key`. Do not weaken it.
 * Write a commit message that names the component and the change, for example "Update forwarder README".

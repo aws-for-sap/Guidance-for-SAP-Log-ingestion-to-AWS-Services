@@ -38,7 +38,7 @@ A log group is a result of the routing rules and the record content. Do not look
 - **Config is written once.** The stack writes `logserv_config.yaml` at first boot. A stack update does not change it. The `ReapplyConfigCommand` output overwrites it.
 - **Keep LF line endings** in the wrapper script, as `.gitattributes` requires. The cron job line must not start with `sudo`.
 - **Add the MIT-0 license header to every new source file**, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
-- **Use placeholder values only**: AIOps account `111122223333`, SAP managed account `222233334444`, Ingestion account `444455556666`, SAP systems account `555566667777`, Staging account `777788889999`, any other account as a `<name-account-id>` token, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`, CIDR `10.0.0.0/16`.
+- **Use placeholder values only.** Accounts: AIOps `111122223333`, SAP managed `222233334444`, Ingestion `444455556666`, SAP systems `555566667777`, Staging `777788889999`. Write any other account as a `<name-account-id>` token. Other values: bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`, CIDR `10.0.0.0/16`.
 - **Treat file paths as a public interface.** `README.md` links to the template, the sample config and the rules file by path. Call out a rename or a move in the pull request.
 
 ## Validate a change
