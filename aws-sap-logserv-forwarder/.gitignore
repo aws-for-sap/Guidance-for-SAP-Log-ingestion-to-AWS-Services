@@ -1,0 +1,32 @@
+# Secrets / local environment config (never commit)
+secrets.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Temp / backup / OS
+*.log
+*.tmp
+*.bkp
+.$*.bkp
+.DS_Store
+Thumbs.db
+
+# SAM build artifacts
+.aws-sam/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyc
+*.pyo
+
+# Holmes scan results
+.holmes/
+
+# Local SAM config (never commit env-specific deploys)
+samconfig-*.toml
