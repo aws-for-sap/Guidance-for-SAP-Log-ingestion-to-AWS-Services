@@ -13,12 +13,12 @@ The document runs one Windows PowerShell script as `SYSTEM`, with a timeout of 6
 
 1. It reports the agent configurations that are already on the host, before it changes anything.
 2. It secures `C:\ProgramData\AILogAnalyst` and installs up to two collectors as scheduled tasks: printer status and, for WWI, the request-trace harvester.
-3. It writes an agent configuration for the Windows event channels and the collector output, and adds it beside existing configurations.
+3. It writes an agent configuration for the Windows event channels and the collector output, and adds it beside existing configurations. If `LogsTargetRoleArn` is set, the `logs` section carries `credentials` with `role_arn`.
 4. It checks the result. If the apply fails, it withdraws only its own configuration. In `replace` mode, it restores the backup.
 
 ## Generated template and source
 
-SSM limits the content of a document to 64 KB, and the commented source is about 116 KB. So the template exists in two forms:
+SSM limits the content of a document to 64 KB, and the commented source is about 117 KB. So the template exists in two forms:
 
 | File | Use |
 |---|---|

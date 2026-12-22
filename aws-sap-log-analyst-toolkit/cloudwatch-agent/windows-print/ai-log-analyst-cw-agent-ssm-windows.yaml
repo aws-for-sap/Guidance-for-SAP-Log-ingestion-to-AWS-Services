@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 # GENERATED FILE - DO NOT EDIT. Upload THIS file to CloudFormation.
-# Source: source/ai-log-analyst-cw-agent-ssm-windows.src.yaml (sha256 2A62B4F35C9E54445C1F62B4C9784CE89436A4C2720599044C531917AF020ACD)
+# Source: source/ai-log-analyst-cw-agent-ssm-windows.src.yaml (sha256 695E7E6B0BA570FA78ECD5E3CE5B7EDB6A310A19F264A280681C7501B4FE193A)
 # Build : python source/build-windows-template.py   (verify: --check)
 # PowerShell comments, indentation and blank lines are stripped and parameter descriptions
 # shortened to fit the SSM 64 KiB document limit; behaviour is identical (check-ps-equivalence.ps1).
@@ -14,7 +14,7 @@ Description: >
   SSM Command Document for deploying CloudWatch Agent log configuration on
   Windows Server 2022 hosts (SAP EHS WWI document hosts and Windows print
   servers) for the
-  AI Log Analyst solution. Windows counterpart to
+  SAP AI Log Analyst toolkit. Windows counterpart to
   ai-log-analyst-cw-agent-ssm.yaml; deploys a separately named document so the
   two coexist in one account and Region.
 
@@ -33,7 +33,7 @@ Resources:
       Content:
         schemaVersion: '2.2'
         description: >
-          Deploy CloudWatch Agent JSON configuration for AI Log Analyst on
+          Deploy CloudWatch Agent JSON configuration for the SAP AI Log Analyst toolkit on
           Windows Server 2022. Two roles via WorkloadType: wwi (SAP EHS WWI
           document generation hosts) and print (Windows print servers).
           Collects Windows event channels, WWI file traces, the E/W lines of
@@ -149,6 +149,11 @@ Resources:
             allowedValues:
               - 'errors'
               - 'all'
+          LogsTargetRoleArn:
+            type: String
+            description: 'Ingestion account writer role ARN. Empty: send logs to this account.'
+            default: ''
+            allowedPattern: '^(|arn:[a-z-]+:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512})$'
         mainSteps:
           - name: DeployCWAgentConfigWindows
             action: 'aws:runPowerShellScript'
@@ -178,6 +183,7 @@ Resources:
                   $BackupExistingConfig         = '{{ BackupExistingConfig }}'
                   $CollectAgentLog              = '{{ CollectAgentLog }}'
                   $SpoolLineFilter              = '{{ SpoolLineFilter }}'
+                  $LogsTargetRoleArn = '{{ LogsTargetRoleArn }}'
                   # <<< END PARAMS
                   # >>> BEGIN CONST
                   $cwAgentDir        = 'C:\ProgramData\Amazon\AmazonCloudWatchAgent'
@@ -209,7 +215,7 @@ Resources:
                   if ($WorkloadType -eq 'print') { $nsToken = 'print' } else { $nsToken = 'wwi' }
                   $groupPrefix = '/sap/' + $nsToken + '/' + $WorkloadEnvironment
                   Write-Output '============================================================'
-                  Write-Output 'AI Log Analyst - CW Agent Config Deployment (Windows)'
+                  Write-Output 'SAP AI Log Analyst - CW Agent Config Deployment (Windows)'
                   Write-Output '============================================================'
                   Write-Output ('Document                     : AILogAnalyst-DeployCWAgentConfig-Windows')
                   Write-Output ('Host                         : ' + $env:COMPUTERNAME)
@@ -234,7 +240,7 @@ Resources:
                   Write-Output '============================================================'
                   # Region 2
                   if ($ApplyMode -eq 'replace') {
-                  Write-Output 'WARNING: ApplyMode=replace supersedes EVERY pre-existing CloudWatch agent configuration on this host, including one owned by another party. Region 3 lists what is there before anything changes. Use append unless the pre-flight has confirmed the host carries no configuration that matters.'
+                  Write-Output 'WARNING: ApplyMode=replace supersedes EVERY pre-existing CloudWatch agent configuration on this host, including one owned by another party. Region 3 lists them. Use append unless the pre-flight shows none that matters.'
                   }
                   if ($WorkloadType -eq 'print') {
                   if ($SpoolErrorCollection -ne 'none') {
@@ -270,7 +276,7 @@ Resources:
                   }
                   }
                   if ($SpoolErrorCollection -eq 'glob') {
-                  Write-Output 'WARNING: SpoolErrorCollection=glob is TEST ONLY. The agent documents that only the newest file matching a wildcard is pushed, so spool errors may be collected from one directory only, silently.'
+                  Write-Output 'WARNING: SpoolErrorCollection=glob is TEST ONLY. The agent pushes only the newest file matching a wildcard, so spool errors may be collected from one directory only.'
                   }
                   }
                   # Region 3
@@ -315,7 +321,7 @@ Resources:
                   }
                   if (Test-Path -LiteralPath $cwAgentLog) {
                   Write-Output ('    agent log       : ' + [int]((Get-Item -LiteralPath $cwAgentLog).Length / 1024) + ' KB   ' + $cwAgentLog)
-                  Write-Output '    NOTE: CollectAgentLog=true would make that file a tailed source. With no saved agent state the agent reads it from the BEGINNING and ignores timestamp_format on its own log, so every line would be stamped at ingestion time. Default false; see the README.'
+                  Write-Output '    NOTE: CollectAgentLog=true would tail that file from the BEGINNING, and every line would be stamped at ingestion time. Default false; see the README.'
                   }
                   try {
                   Write-Output '    -a status before any change:'
@@ -923,7 +929,7 @@ Resources:
                   $printServiceAdminOk = $false
                   if ($EnablePrintServiceChannels -eq 'true') {
                   Write-Output '--- PrintService event channels (system change) ---'
-                  Write-Output 'NOTE: Microsoft-Windows-PrintService/Operational is disabled by default on Windows Server. It is enabled below only if currently disabled. /Admin ships enabled, so in practice this run changes at most ONE Windows setting.'
+                  Write-Output 'NOTE: PrintService/Operational is disabled by default. It is enabled below only if disabled. /Admin ships enabled, so this run changes at most ONE Windows setting.'
                   Enable-EventChannel 'Microsoft-Windows-PrintService/Operational'
                   $printServiceOperationalOk = $lastChannelOk
                   Enable-EventChannel 'Microsoft-Windows-PrintService/Admin'
@@ -985,7 +991,7 @@ Resources:
                   Start-ScheduledTask -TaskName $printerTaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
                   } catch {
                   Write-Output ('WARNING: printer-status SEED RUN or task start failed -- ' + $_.Exception.Message)
-                  Write-Output 'WARNING: the task IS registered and its log group stays configured. The agent picks the file up once the task first writes it; check LastTaskResult in the summary below and C:\ProgramData\AILogAnalyst\collector.log.'
+                  Write-Output 'WARNING: the task IS registered and its log group stays configured. The agent ships the file once the task writes it; see LastTaskResult below and C:\ProgramData\AILogAnalyst\collector.log.'
                   }
                   }
                   if ($spoolCollectorActive) {
@@ -1006,7 +1012,7 @@ Resources:
                   Start-ScheduledTask -TaskName $spoolTaskName -TaskPath $taskPath -ErrorAction SilentlyContinue
                   } catch {
                   Write-Output ('WARNING: spool harvester SEED RUN or task start failed -- ' + $_.Exception.Message)
-                  Write-Output 'WARNING: the task IS registered and its log group stays configured. The agent picks the file up once the task first writes it; check LastTaskResult in the summary below and C:\ProgramData\AILogAnalyst\collector.log.'
+                  Write-Output 'WARNING: the task IS registered and its log group stays configured. The agent ships the file once the task writes it; see LastTaskResult below and C:\ProgramData\AILogAnalyst\collector.log.'
                   }
                   }
                   # Region 7
@@ -1038,7 +1044,7 @@ Resources:
                   Write-Output ('OK: ' + $backupCount + ' file(s) backed up to ' + $backupDir)
                   } else {
                   Remove-Item -LiteralPath $candidateBackupDir -Recurse -Force -ErrorAction SilentlyContinue
-                  Write-Output 'INFO: nothing existed to back up. No backup directory was created and no automatic restore is possible - which is the honest report, not a successful backup of nothing.'
+                  Write-Output 'INFO: nothing existed to back up. No backup directory was created and no automatic restore is possible.'
                   }
                   } else {
                   Write-Output 'INFO: BackupExistingConfig=false - no backup taken, so no automatic restore is possible.'
@@ -1200,7 +1206,12 @@ Resources:
                   if ($eventList.Count -gt 0) {
                   $logsCollected['windows_events'] = [ordered]@{ collect_list = @($eventList.ToArray()) }
                   }
-                  $cfg['logs'] = [ordered]@{ logs_collected = $logsCollected }
+                  $logsSection = [ordered]@{}
+                  if ($LogsTargetRoleArn) {
+                  $logsSection['credentials'] = @{ role_arn = $LogsTargetRoleArn }
+                  }
+                  $logsSection['logs_collected'] = $logsCollected
+                  $cfg['logs'] = $logsSection
                   $emittedSections += 'logs'
                   $cfgJson = $cfg | ConvertTo-Json -Depth 12
                   [System.IO.File]::WriteAllText($cfgOutPath, $cfgJson, $utf8NoBom)
@@ -1278,7 +1289,7 @@ Resources:
                   Write-Output 'WARNING: no backup available to restore.'
                   }
                   } else {
-                  Write-Output 'INFO: ApplyMode=append - the rollback withdraws ONLY our own configuration and leaves every pre-existing configuration in place. Restoring the backup here would re-impose a stale copy of another party''s configuration.'
+                  Write-Output 'INFO: ApplyMode=append - the rollback withdraws ONLY our own configuration and leaves every pre-existing one in place.'
                   try {
                   & $cwAgentCtl -a remove-config -m ec2 -s -c ('file:' + $ourConfigPath)
                   Write-Output ('remove-config exit code    : ' + $LASTEXITCODE)
@@ -1352,7 +1363,7 @@ Resources:
                   }
                   }
                   Write-Output '============================================================'
-                  Write-Output 'AI Log Analyst CW Agent deployment complete (Windows)'
+                  Write-Output 'SAP AI Log Analyst CW Agent deployment complete (Windows)'
                   Write-Output ('   WorkloadType : ' + $WorkloadType)
                   Write-Output ('   Environment  : ' + $WorkloadEnvironment)
                   Write-Output ('   ApplyMode    : ' + $ApplyMode + ' (ctl action ' + $ctlAction + ')')

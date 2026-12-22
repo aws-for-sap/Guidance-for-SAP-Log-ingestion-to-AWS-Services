@@ -15,8 +15,9 @@
 #
 # Cron examples:
 #
-#   Near-real-time (every 15 min):
-#   */15 * * * * sudo -u sap-logserv-cw-conn env APP_DIR=/opt/logserv-cw-connector PYTHON=/opt/logserv-cw-connector/.venv/bin/python /opt/logserv-cw-connector/run_logserv_connector_INGEST_LATEST_LOGS.sh
+#   Near-real-time (every 15 min). Install the job in the crontab of the app user
+#   (sudo crontab -u sap-logserv-cw-conn sample-crontab.txt). The job line must not start with sudo:
+#   */15 * * * * env APP_DIR=/opt/logserv-cw-connector PYTHON=/opt/logserv-cw-connector/.venv/bin/python /opt/logserv-cw-connector/run_logserv_connector_INGEST_LATEST_LOGS.sh
 #
 # Exit codes: 0=completed/already-running, 3=interrupted(budget), 5=CAS conflict, 1=failed
 # The wrapper exits with the connector's exit code (pipefail), so cron and monitoring see failures.

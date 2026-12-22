@@ -75,6 +75,7 @@ DEPLOY_DESCRIPTIONS = OrderedDict([
     ("BackupExistingConfig", "Back up existing agent config files first. Used by replace-mode rollback."),
     ("CollectAgentLog", "Default false. true back-fills the WHOLE existing agent log, stamped at ingest."),
     ("SpoolLineFilter", "errors (default) ships non-I trace lines; all ships whole failing traces."),
+    ("LogsTargetRoleArn", "Ingestion account writer role ARN. Empty: send logs to this account."),
 ])
 MAX_DESCRIPTION = 80
 

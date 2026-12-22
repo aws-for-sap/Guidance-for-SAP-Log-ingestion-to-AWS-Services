@@ -3,7 +3,7 @@
 
 # AGENTS.md
 
-> **Purpose.** Written for an AI agent that works in a local clone of this repository. The agent changes a file, validates a change, or deploys the AI Log Analyst to test it. For the domain knowledge and the workflow that turns a requirement into a deployment, load [`SKILLS.md`](SKILLS.md). For a human introduction, start with [`README.md`](README.md).
+> **Purpose.** Written for an AI agent that works in a local clone of this repository. The agent changes a file, validates a change, or deploys the SAP AI Log Analyst to test it. For the domain knowledge and the workflow that turns a requirement into a deployment, load [`SKILLS.md`](SKILLS.md). For a human introduction, start with [`README.md`](README.md).
 
 ## Find your way around
 
@@ -18,6 +18,8 @@ The repository holds these files and folders:
 | `requirements.txt` | Exact dependency pins. Python 3.10 or later | Package |
 | `deployment/` | CloudFormation template for Amazon EC2, run scripts, AgentCore option | Deployment option |
 | `ai-log-analyst-data-lake-structure-reference.md` | Contract for the optional data lake records | Numbered sections |
+| `architecture.drawio`, `.svg`, `.png`, `.tsx`; `deployment/agentcore/architecture-agentcore.*` | The two architecture figures. The `.drawio` file is the editable source | One set of four files for each figure |
+| `LICENSE` | The license text | Single file |
 
 A deployment option is a folder under `deployment/`. A new use case is a workload YAML, not a new folder.
 
@@ -29,14 +31,16 @@ A deployment option is a folder under `deployment/`. A new use case is a workloa
 - **Prompts 1 and 2 are filled with `str.format`.** Any new `{` in these two files must name a key that the code passes. If it does not, the run stops with a `KeyError`. Write a literal brace as `{{` or `}}`. Prompt 3 uses `str.replace`, so CSS braces are safe there.
 - **The program version is part of the file name.** If you change the version, update `program_version` and the file name. Also update every reference to `ai-log-analyst-v5-8-5.py`: `README.md`, `deployment/agentcore/stage/agentcore_entrypoint.py` (default of `AILA_CORE_SCRIPT`) and the `v5.8.5` text in `requirements.txt` and `deployment/ai-log-analyst-ec2.yaml`. The installer in the template stops if a package holds more than one `ai-log-analyst*.py` file.
 - **The workload YAML wins over the customer defaults.** A key that is present and blank also wins and gets the code default. A list replaces the whole default list. Do not copy a default into a workload file when you want to inherit it.
-- **Keep the analyst read-only.** It calls only `DescribeLogGroups`, `StartQuery` and `GetQueryResults` on log groups. Do not add a call that writes to CloudWatch Logs.
+- **Match the reader role to the log group prefix.** The default `LogGroupNamePattern` is `/sap/*`. It matches the log groups of the SAP AI Log Analyst toolkit. The CloudWatch Ingestion connector writes `/sap-logserv/*`. To read both, enter the comma-separated list `/sap/*,/sap-logserv/*` (up to three patterns, no spaces). The single pattern `/sap*` is an alternative that matches both prefixes. The reader role in the Ingestion account must allow the `/sap-logserv/*` ARNs as well. The README section Cross-account log groups has the policy.
+- **Keep the analyst read-only.** It calls only `DescribeLogGroups`, `StartQuery`, `GetQueryResults` and `StopQuery` on log groups. Do not add a call that writes to CloudWatch Logs.
 - **A run that skips blocks still exits with code 0.** The run log shows `Max retries hit for block` or `Timed out waiting for block`. Do not treat exit code 0 as a clean run.
 - **The run log does not capture standard error.** A Python traceback shows only on the console or in the scheduler log. The wrapper `deployment/run-scripts/ai-log-analyst-run` writes it to `log/ai-log-analyst-stderr.log`.
 - **There is no dry run.** Every run calls Amazon Bedrock. Test with `--starttime` and `--endtime` over a 2-hour window.
 - **Keep the data lake record format stable.** `schema_version` is `"1.0"` in the code and in `ai-log-analyst-data-lake-structure-reference.md`. Change a field name only together with that document.
-- **Keep the data lake reference in sync with the MCP server copy.** The file `ai-log-analyst-data-lake-structure-reference.md` is the source copy. The MCP server folder holds a copy, so a change here needs the same change there.
+- **Keep the data lake reference in sync with the MCP server copy.** The file `ai-log-analyst-data-lake-structure-reference.md` is the source copy. The SAP AI Log Analyst MCP server folder holds a copy, so a change here needs the same change there.
 - **Add the MIT-0 license header to every new source file**, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
-- **Use placeholder values only**: account `111122223333`, Region `us-east-1`, domain `example.internal`, CIDR `10.0.0.0/16`.
+- **Change a figure in all four files.** When you change a figure, update the `.drawio`, `.svg`, `.png` and `.tsx` files together. Keep the node names equal to the names in `README.md`: SAP managed account, Staging account, Ingestion account, AIOps account, Destination bucket and S3 data lake.
+- **Use placeholder values only.** Accounts: AIOps `111122223333`, SAP managed `222233334444`, Ingestion `444455556666`, SAP systems `555566667777`, Staging `777788889999`. Other values: bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`, CIDR `10.0.0.0/16`. Write any other account as a named token such as `<account-id>`.
 - **Treat file paths as a public interface.** `README.md` and the deployment documents link to the prompt files, the YAML samples and the template by name. Call out a rename or a move in the pull request.
 
 ## Validate a change
@@ -75,4 +79,4 @@ At the end of a task, report these items:
 1. What changed, by file.
 2. Which checks ran and what each returned.
 3. Which checks did not run, and why.
-4. Which steps remain manual, such as Amazon Bedrock model access, a log account reader role or an SNS subscription.
+4. Which steps remain manual, such as Amazon Bedrock model access, an Ingestion account reader role or an SNS subscription.

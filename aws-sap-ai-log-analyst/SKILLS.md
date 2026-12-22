@@ -1,9 +1,9 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP AI Log Analyst skill
+# SAP AI Log Analyst skill
 
-> **Purpose.** Written for an **AI agent**. If you are reading it yourself, start with [`README.md`](README.md). Load this file so that the agent can reason about the AI Log Analyst. It explains what the tool is and when it fits. It also explains how to turn a requirement into a correct, validated run.
+> **Purpose.** Written for an **AI agent**. If you are reading it yourself, start with [`README.md`](README.md). Load this file so that the agent can reason about the SAP AI Log Analyst. It explains what the tool is and when it fits. It also explains how to turn a requirement into a correct, validated run.
 >
 > **Order of authority.** (1) The settings reference and the sample YAML files, `ai-log-analyst-full-config` sample and `ai-log-analyst-customer-defaults.yaml`. (2) The matching section of [`README.md`](README.md). (3) The public documentation linked at the end of this file. (4) This file. Where a higher source and this file disagree, the higher source wins.
 >
@@ -35,7 +35,7 @@ Five rules always apply:
 
 ## What it is
 
-The AI Log Analyst is one Python program with three prompt files and two YAML files. It queries Amazon CloudWatch Logs with CloudWatch Logs Insights, read only. It removes known-benign lines, and it can compress repeated lines into templates. An Amazon Bedrock model analyzes each UTC day, then a second call combines the days into one report. It writes a text report and an HTML dashboard. It can publish the report to Amazon Simple Notification Service (Amazon SNS) and write data lake records to Amazon S3.
+The SAP AI Log Analyst is one Python program with three prompt files and two YAML files. It queries Amazon CloudWatch Logs with CloudWatch Logs Insights, read only. It removes known-benign lines, and it can compress repeated lines into templates. An Amazon Bedrock model analyzes each UTC day, then a second call combines the days into one report. It writes a text report and an HTML dashboard. It can publish the report to Amazon Simple Notification Service (Amazon SNS) and write data lake records to Amazon S3.
 
 It keeps no state between runs. Each run is a batch over one time window. The model output can be wrong, so the report is a lead for an operator, not a verdict.
 
@@ -47,10 +47,10 @@ These constraints have the largest effect on the result:
 |------------|---------|-----|
 | Prompt files from another release | No error when no guidance is set. With guidance set, a WARNING and no focus. v5.8.5 prompts with v5.8.4 code stop with an error | Deploy the program and all three prompt files from one release |
 | A run with skipped blocks exits with code 0 | A short report that misses hours | Search the run log for `Max retries hit for block` and run the window again |
-| A blank key in the workload YAML wins | `topic_arn: ""` turns SNS off, a blank list turns guidance off | Delete the key to inherit the default |
+| A blank key in the workload YAML wins | `topic_arn: ""` turns SNS off, a blank list turns guidance off. A blank `system_prompt` selects the built-in generic AWS operations prompt, not the SAP Basis prompt of the shipped defaults | Delete the key to inherit the default |
 | A relative path such as `./` depends on the current folder | Prompt or defaults file not found under cron | Use absolute paths in cron |
 | The cost cap is a character count | `COST CONTROL LIMIT EXCEEDED`, exit code 1 | Shorten the window, add ignore patterns, turn on compression, or raise the cap |
-| Only a trailing `*` works in a log group name | An ERROR, and the entry is skipped | Use a prefix wildcard or a stream filter after a colon |
+| Only a trailing `*` works in a log group name | An ERROR, and the entry is skipped | Use a prefix wildcard or a stream filter after a colon. To cover two trees, write `/sap/*,/sap-logserv/*` in one entry |
 
 ## When to use it
 
@@ -63,6 +63,7 @@ Ask in the customer's words. Translate to settings yourself.
 **Required.** The result is wrong on a guess. Ask, offer options, and proceed without an answer only if the user says so. Mark the part 🔴.
 
 - Name the log groups, the accounts and the Regions (`cloudwatch_log_groups_to_process`, `assume_role_arn`).
+- Name the log group prefix. The SAP AI Log Analyst toolkit writes `/sap/*`. The CloudWatch Ingestion connector writes `/sap-logserv/*`. The default `LogGroupNamePattern` is `/sap/*`. To read both, enter the comma-separated list `/sap/*,/sap-logserv/*` (up to three patterns, no spaces). The single pattern `/sap*` is an alternative that matches both prefixes. The reader role in each Ingestion account must allow the prefix that you read. To read both, allow both. See the README section Cross-account log groups.
 - Name the UTC window and the schedule (`number_of_days_to_look_back`, `--starttime`, cron).
 - Name the model or inference profile, and confirm that the account has model access (`bedrock_model_id`, `bedrock_region`).
 - Choose the deployment option: Amazon EC2, AgentCore Runtime or your own host.
@@ -70,7 +71,7 @@ Ask in the customer's words. Translate to settings yourself.
 **Important.** A safe default exists. Ask once. Then use the default and mark the part 🟡.
 
 - Which topics matter and which to ignore (`customer_focus_areas`, `customer_ignore_areas`). Default: none.
-- Name the report recipients (`topic_arn`). Default: nobody, SNS is off.
+- Name the report recipients (`topic_arn`). Default: nobody, SNS is off. The stack instance role has no `sns:Publish`. Add it for the topic before you set `topic_arn`. Without it, the run prints an ERROR, exits with code 0 and sends no email.
 - Name where outputs go (`output_locations`, `log_locations`). Default: `./`.
 
 **Good to have.** A safe default exists. Do not press. Apply the default and mark the part 🟢.
@@ -144,7 +145,7 @@ Deliver all five items:
 
 1. **The result**: the workload YAML, the command or the diff, with the checks that ran.
 2. **The deployment option and why.**
-3. **The residual manual steps**: Amazon Bedrock model access and the one-time use case form. Add the reader roles in each log account, the SNS email subscription and the cron entry.
+3. **The residual manual steps**: Amazon Bedrock model access and the one-time use case form. Add the reader roles in each Ingestion account, the SNS email subscription and the cron entry.
 4. **The flag report**: every default or assumption, with the part it affects, marked 🔴, 🟡 or 🟢.
 5. **What cannot be observed here**, such as log content, quotas and service control policies.
 
@@ -180,11 +181,11 @@ If the analyst cannot do what the user asks, say so. It does not alert, does not
 
 > *"Look at the print and spool problems on our production SAP application servers every morning. Ignore batch job noise."*
 
-**Translate.** Log groups under `/sap/prd/`. Focus area: printer and spool queue problems. Ignore area: batch jobs. Daily at 06:00.
+**Translate.** Log groups under `/sap/s4h/`. Focus area: printer and spool queue problems. Ignore area: batch jobs. Daily at 06:00.
 
 **Intake.** The user names the log group prefix and the Region. The model is not named, so the default `us.anthropic.claude-sonnet-4-6` applies, marked 🟡. SNS is off, marked 🟢.
 
-**Assemble.** Set `cloudwatch_log_groups_to_process` to `/sap/prd/*`, `customer_focus_areas` to `"Printer and spool queue problems (SP01, SPAD, spool work processes)"`, and `customer_ignore_areas` to `"Batch jobs"`. Use `number_of_days_to_look_back: 1`.
+**Assemble.** Set `cloudwatch_log_groups_to_process` to `/sap/s4h/*`, `customer_focus_areas` to `"Printer and spool queue problems (SP01, SPAD, spool work processes)"`, and `customer_ignore_areas` to `"Batch jobs"`. Use `number_of_days_to_look_back: 1`.
 
 **Constraint check.** The prompt files match the program. The focus item is not in the ignore list. The Regions of the profile are allowed.
 

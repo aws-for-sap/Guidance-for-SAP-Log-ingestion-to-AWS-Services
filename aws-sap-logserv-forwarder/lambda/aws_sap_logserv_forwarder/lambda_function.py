@@ -13,8 +13,8 @@ contains NDJSON (newline-delimited JSON) with fields like:
   {"_raw":"<actual log line>","_time":<epoch>,"clz_dir":"<category>",
    "clz_subdir":"<subcategory>","source":"<path>","host":"<hostname>"}
 
-Source: SAP ECS CLZ (Customer Landing Zone) S3 bucket with SQS notifications.
-Architecture: DLZ -> CLZ -> Object Store (S3) -> SQS -> This Lambda -> Dest S3
+Source: SAP LogServ Amazon S3 bucket (SAP ECS Customer Landing Zone) with Amazon SQS notifications.
+Architecture: DLZ -> CLZ -> SAP LogServ Amazon S3 bucket -> SAP LogServ Amazon SQS queue -> This Lambda -> destination bucket
 
 Environment Variables:
     DEST_BUCKET_NAME        - Destination S3 bucket (required)
@@ -31,7 +31,8 @@ Environment Variables:
     LOG_LEVEL               - Logging level (default: INFO)
     MAX_FILE_SIZE_MB        - Maximum file size to process in MB (default: 50). Enforced
                               authoritatively against the real object size before download.
-    MAX_DECOMPRESSED_SIZE_MB- Max decompressed size in MB (default: MAX_FILE_SIZE_MB * 10)
+    MAX_DECOMPRESSED_SIZE_MB- Max decompressed size in MB (default: the smaller of
+                              MAX_FILE_SIZE_MB * 10 and 150, to fit the 512 MB memory)
     DECOMPRESS              - Whether to decompress .gz files (default: "true")
     SKIP_IF_EXISTS          - Idempotency on SQS redelivery: when "true" (default),
                               writes use a conditional PUT (IfNoneMatch="*") so an
@@ -79,7 +80,16 @@ EXCLUDE_SUBCATEGORIES = [
 ]
 DEST_PREFIX = os.environ.get("DEST_PREFIX", "logserv/")
 MAX_FILE_SIZE_MB = int(os.environ.get("MAX_FILE_SIZE_MB", "50"))
-MAX_DECOMPRESSED_SIZE_MB = int(os.environ.get("MAX_DECOMPRESSED_SIZE_MB", str(MAX_FILE_SIZE_MB * 10)))
+# The function holds the compressed object, the decompressed buffer and one copy
+# of that buffer in memory at the same time. The default limit therefore stays
+# at 150 MB, which fits the 512 MB Lambda memory with the default 50 MB file limit.
+DEFAULT_MAX_DECOMPRESSED_SIZE_MB = 150
+MAX_DECOMPRESSED_SIZE_MB = int(
+    os.environ.get(
+        "MAX_DECOMPRESSED_SIZE_MB",
+        str(min(MAX_FILE_SIZE_MB * 10, DEFAULT_MAX_DECOMPRESSED_SIZE_MB)),
+    )
+)
 LOG_LEVEL = os.environ.get("LOG_LEVEL", "INFO")
 DECOMPRESS = os.environ.get("DECOMPRESS", "true").lower() == "true"
 EMIT_METRICS = os.environ.get("EMIT_METRICS", "false").lower() == "true"
@@ -103,6 +113,44 @@ if not ALLOWED_SOURCE_BUCKETS:
         "bucket the S3 event names, bounded only by the execution role. Set "
         "SOURCE_BUCKET_NAME to pin the source bucket (mitigates confused-deputy reads)."
     )
+
+if not DECOMPRESS:
+    logger.warning(
+        "DECOMPRESS is false: objects keep the .gz extension in the destination "
+        "bucket. The CloudWatch Ingestion connector skips .json.gz objects, so it "
+        "ingests nothing from this bucket. Set DECOMPRESS to true when the "
+        "connector reads the bucket."
+    )
+
+
+def _memory_warning(max_file_mb, max_decompressed_mb, memory_mb):
+    """
+    Return a warning text when the size limits can exhaust the Lambda memory.
+
+    Peak use is the compressed object plus the decompressed buffer plus one copy
+    of that buffer. Returns None when the limits fit, or when the memory size is
+    unknown.
+    """
+    if not memory_mb:
+        return None
+    peak_mb = max_file_mb + 2 * max_decompressed_mb
+    if peak_mb <= memory_mb * 0.8:
+        return None
+    return (
+        f"Size limits can exceed the function memory: MAX_FILE_SIZE_MB={max_file_mb} "
+        f"and MAX_DECOMPRESSED_SIZE_MB={max_decompressed_mb} need about {peak_mb} MB "
+        f"in the worst case, and the function has {memory_mb} MB. Lower the limits "
+        f"or raise the memory size."
+    )
+
+
+_memory_message = _memory_warning(
+    MAX_FILE_SIZE_MB,
+    MAX_DECOMPRESSED_SIZE_MB,
+    int(os.environ.get("AWS_LAMBDA_FUNCTION_MEMORY_SIZE", "0") or 0),
+)
+if _memory_message:
+    logger.warning(_memory_message)
 
 
 def _sanitize_for_log(value):
@@ -196,8 +244,13 @@ def _safe_decompress(compressed_data, max_bytes):
 # or AWSLogs/<account-id>/... paths
 # or fwaas/<subcategory>/... paths (SAP-managed firewall logs)
 # Rejects: path traversal (../), null bytes, control characters, backslashes
+# The category is letters, digits and underscores. The subcategory also allows
+# hyphens, dots and colons (for example BI-IPS), but must start with a letter,
+# digit or underscore, so "." and ".." are never a subcategory.
 _VALID_LOGSERV_KEY_RE = re.compile(
-    r"^(logserv/[a-z0-9_]+/[a-z0-9_]+/.+|AWSLogs/\d{12}/.+|fwaas/[a-z0-9_]+/.+)$",
+    r"^(logserv/[a-z0-9_]+/[a-z0-9_][a-z0-9_.:-]*/.+"
+    r"|AWSLogs/\d{12}/.+"
+    r"|fwaas/[a-z0-9_][a-z0-9_.:-]*/.+)$",
     re.IGNORECASE,
 )
 _DANGEROUS_PATTERNS_RE = re.compile(r"(\.\./|\\|[\x00-\x1f])")
@@ -480,6 +533,22 @@ def extract_category(key):
     return category, subcategory
 
 
+def build_dest_key(source_key, decompress, dest_prefix):
+    """
+    Build the destination key for a source key.
+
+    Strips the .gz extension when decompressing. Prepends dest_prefix to every
+    key family (logserv/, AWSLogs/ and fwaas/), unless the key already starts
+    with it. With the default prefix "logserv/", logserv/ keys stay unchanged.
+    """
+    dest_key = source_key
+    if decompress and dest_key.endswith(".gz"):
+        dest_key = dest_key[:-3]
+    if dest_prefix and not dest_key.startswith(dest_prefix):
+        dest_key = dest_prefix + dest_key
+    return dest_key
+
+
 def process_file(source_bucket, source_key):
     """
     Download file from source, decompress if gzipped, and upload to destination.
@@ -490,14 +559,7 @@ def process_file(source_bucket, source_key):
     """
     start = time.time()
 
-    # Determine destination key (strip .gz extension if decompressing)
-    dest_key = source_key
-    if DECOMPRESS and dest_key.endswith(".gz"):
-        dest_key = dest_key[:-3]
-    if DEST_PREFIX and not dest_key.startswith(DEST_PREFIX):
-        # If key already starts with logserv/, don't double-prefix
-        if not dest_key.startswith("logserv/"):
-            dest_key = DEST_PREFIX + dest_key
+    dest_key = build_dest_key(source_key, DECOMPRESS, DEST_PREFIX)
 
     # Authoritative size check against the REAL object size, before reading the
     # body into memory. The event-supplied size is attacker-influenceable, so it

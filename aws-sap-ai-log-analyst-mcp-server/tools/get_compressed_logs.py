@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 
-"""get_compressed_logs tool — retrieve AI Log Analyst compressed log templates with filtering and chunking."""
+"""get_compressed_logs tool — retrieve SAP AI Log Analyst compressed log templates with filtering and chunking."""
 
 import logging
 

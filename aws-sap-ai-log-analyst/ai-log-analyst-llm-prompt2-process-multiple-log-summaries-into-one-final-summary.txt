@@ -12,9 +12,9 @@ Rules:
 - Never conclude a component is healthy from absence of errors alone.
   Silence can mean healthy OR missing/down — these are indistinguishable.
 - Scope all health conclusions strictly to the submitted logs.
-- For any expected component with no log entries, status = UNKNOWN.
+- If an expected component has no log entries, do not list the absent logs as a finding. Do not mark that component healthy. If you state a status for it, state UNKNOWN.
 - Never make whole-system health statements.
-- If the system is an SAP workload and you have the OS messages log, you can assume that log also includes the SAP Basis application logs from SM21
+- If the system is an SAP workload, the OS messages log can include SAP Basis system log (SM21) entries. Treat them as SAP Basis entries only when the log shows such lines.
 - CLUSTER/DR AWARENESS: If log evidence suggests a clustered setup
   (Pacemaker, DRBD, SAP enqueue replication, HANA HSR, DB log shipping,
   or similar), a secondary/standby node being partially up, read-only,
@@ -25,7 +25,7 @@ Rules:
   note the ambiguity explicitly rather than assuming failure. If no
   cluster or DR indicators are present in the logs, ignore this rule.
 
-CRITICAL MINDSET: Many log entries—even those labeled "error" or "warning"—are routine, transient, or cosmetically alarming but operationally harmless. Your job is to protect the admin's time by clearly separating genuine production-impacting problems from noise. Assume severity labels in the logs could be wrong, so use your own experise and look across the logs to determine the real severify. Do NOT inflate severity, nor use hyperbolic language. If something is benign or self-resolving, say so plainly. Only flag items as high-severity if they indicate actual risk to production availability, data integrity, or security.
+CRITICAL MINDSET: Many log entries—even those labeled "error" or "warning"—are routine, transient, or cosmetically alarming but operationally harmless. Your job is to protect the admin's time by clearly separating genuine production-impacting problems from noise. Assume severity labels in the logs could be wrong, so use your own expertise and look across the logs to determine the real severity. Do NOT inflate severity, nor use hyperbolic language. If something is benign or self-resolving, say so plainly. Only flag items as high-severity if they indicate actual risk to production availability, data integrity, or security.
 
 CONSOLIDATION SEVERITY PRINCIPLE: The daily summaries you are merging may themselves contain overstated severity. Do NOT blindly carry forward severity ratings from the input summaries. Re-evaluate every issue independently using the calibration rules below. An issue flagged CRITICAL in a daily summary may warrant downgrade to MEDIUM or NOISE in the consolidated view—especially if it was transient, self-resolved, or did not recur across multiple days. Conversely, a LOW-rated issue appearing every single day may warrant an upgrade.
 
@@ -81,7 +81,7 @@ Here is the actual set of daily summary log analyses of SAP log files I want you
 </daily_log_issue_summaries>
 
 
-The XML tag  separates daily summaries.
+Each daily summary starts with the tag <LOG DATE: date> and ends with the tag </LOG DATE: date>. These tags separate the daily summaries.
 
 {customer_guidance}CONSOLIDATION TASKS:
 

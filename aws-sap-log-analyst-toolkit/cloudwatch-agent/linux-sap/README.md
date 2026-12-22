@@ -16,7 +16,7 @@ The document runs one Bash script as `root`, with a timeout of 300 seconds. The 
 3. It reads the time zone of the host with `timedatectl` and sets the agent time zone to `UTC` or `Local`. It does not change the time zone of the host.
 4. For `sap-abap`, it detects the role of the host and the SAP HANA trace host directories. Other workload types skip this step.
 5. If `BackupExistingConfig=true`, it copies the current agent configuration to a backup file.
-6. It writes the new configuration with a metrics section and the log list for the role or workload type.
+6. It writes the new configuration with a metrics section and the log list for the role or workload type. If `LogsTargetRoleArn` is set, it adds `credentials` with `role_arn` to the `logs` section.
 7. It validates the JSON with `python3`. If the JSON is not valid, it restores the backup and stops.
 8. It installs the systemd drop-in `restart.conf` and reloads systemd.
 9. It applies the configuration with `amazon-cloudwatch-agent-ctl -a fetch-config`.

@@ -22,7 +22,7 @@ import time
 import boto3
 from bedrock_agentcore_starter_toolkit import Runtime
 
-REGION = "us-east-1"                    # host Region for the runtime
+REGION = "us-east-1"                    # AIOps Region for the runtime
 ENV_VARS = {
     # Stop the runtime's ADOT span export so the run log has no OTEL 400 noise.
     "DISABLE_ADOT_OBSERVABILITY": "true",
@@ -37,8 +37,8 @@ rt.configure(
     # Pre-created roles (IAM roles section of deployment/agentcore/README.md). The deploy role (R3) has no
     # IAM write permissions; it can only pass these two roles.
     auto_create_execution_role=False,
-    execution_role="arn:aws:iam::<HOST_ACCT>:role/AmazonBedrockAgentCore-aila-exec",              # R1
-    code_build_execution_role="arn:aws:iam::<HOST_ACCT>:role/AmazonBedrockAgentCore-aila-codebuild",  # R4
+    execution_role="arn:aws:iam::<AIOPS_ACCT>:role/AmazonBedrockAgentCore-aila-exec",              # R1
+    code_build_execution_role="arn:aws:iam::<AIOPS_ACCT>:role/AmazonBedrockAgentCore-aila-codebuild",  # R4
     auto_create_ecr=True,
     requirements_file="requirements.txt",
     region=REGION,

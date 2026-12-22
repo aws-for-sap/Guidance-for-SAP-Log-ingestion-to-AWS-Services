@@ -4,7 +4,7 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  AWS SAP ECS LogServ Log Forwarder Lambda
+  SAP LogServ Log Forwarder Lambda
   Processes S3 event notifications from SQS, applies filtering,
   and copies qualifying log files to the destination bucket.
 
@@ -17,26 +17,26 @@ Parameters:
   DestBucketName:
     Type: String
     Default: ""
-    Description: Destination S3 bucket for processed logs
+    Description: Destination bucket for processed logs
 
   SourceBucketName:
     Type: String
     Default: ""
-    Description: Source S3 bucket
+    Description: SAP LogServ Amazon S3 bucket
 
   SourceSqsQueueName:
     Type: String
     Default: ""
     Description: >
-      Name of the source SQS queue (as provided by SAP).
-      Example: sap-hec-clz-111122223333-us-east-1-hec99-xyz-queue
+      Name of the SAP LogServ Amazon SQS queue (as provided by SAP).
+      Example: sap-hec-clz-222233334444-us-east-1-hec99-xyz-queue
 
   SourceAwsAccountId:
     Type: String
     Default: ""
     Description: >
-      AWS account ID of the RISE with SAP managed account that owns the source SQS queue and S3 bucket.
-      This is typically embedded in the bucket/queue name (e.g. 111122223333).
+      AWS account ID of the SAP managed account that owns the SAP LogServ Amazon SQS queue and S3 bucket.
+      The ID is part of the bucket and queue name.
 
   IncludeCategories:
     Type: String
@@ -50,7 +50,7 @@ Parameters:
     Default: ""
     Description: >
       Comma-separated subcategories to exclude.
-      Options: audit, proxy, slapd, etc.
+      Examples: audit, proxy, slapd
 
   MaxFileSizeMB:
     Type: Number
@@ -109,7 +109,7 @@ Parameters:
     Type: String
     Default: "true"
     AllowedValues: ["true", "false"]
-    Description: Whether to create the destination S3 bucket (set false if it already exists)
+    Description: Whether to create the destination bucket (set false if it already exists)
 
   EmitMetrics:
     Type: String
@@ -122,12 +122,18 @@ Parameters:
     Default: 365
     Description: Log retention in days
 
+  NoncurrentVersionRetentionDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Days to keep noncurrent object versions in the destination bucket before S3 deletes them
+
   AllowedPrincipalArns:
     Type: CommaDelimitedList
     Default: ""
     Description: >
       IAM role/user ARNs allowed to read from the destination bucket (comma-separated).
-      Use specific role ARNs (e.g. arn:aws:iam::111122223333:role/MyRole) instead of
+      Use specific role ARNs (for example arn:aws:iam::444455556666:role/MyRole) instead of
       account-root principals for least-privilege cross-account access.
 
   EnableSQSTrigger:
@@ -153,7 +159,7 @@ Parameters:
     Default: ""
     Description: >
       S3 bucket name for server access logging on the destination bucket. Leave blank to disable
-      access logging. The target bucket must exist and have a bucket policy granting the S3 logging
+      access logging. The access log bucket must exist and have a bucket policy granting the S3 logging
       service (logging.s3.amazonaws.com) PutObject permission.
 
 Conditions:
@@ -190,6 +196,10 @@ Resources:
           - Id: LogRetention
             Status: Enabled
             ExpirationInDays: !Ref RetentionDays
+          - Id: NoncurrentVersionCleanup
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !Ref NoncurrentVersionRetentionDays
           - Id: IntelligentTiering
             Status: Enabled
             Transitions:
@@ -372,7 +382,7 @@ Resources:
         - HasEnvironment
         - !Sub "aws-sap-logserv-forwarder-${Environment}"
         - "aws-sap-logserv-forwarder"
-      Description: "AWS SAP LogServ log forwarder - filters and copies logs from staging to destination"
+      Description: "SAP LogServ Log Forwarder - filters and copies logs from the SAP LogServ bucket to the destination bucket"
       Handler: lambda_function.lambda_handler
       CodeUri: lambda/aws_sap_logserv_forwarder/
       ReservedConcurrentExecutions: !Ref ReservedConcurrency
@@ -527,5 +537,5 @@ Outputs:
     Value: !GetAtt LogForwarderDLQ.Arn
 
   SourceSqsArn:
-    Description: "Source SQS Queue ARN (auto-constructed)"
+    Description: "SAP LogServ Amazon SQS queue ARN (auto-constructed)"
     Value: !Sub "arn:aws:sqs:${AWS::Region}:${SourceAwsAccountId}:${SourceSqsQueueName}"

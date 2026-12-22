@@ -6,12 +6,27 @@
 import logging
 
 import boto3
+from botocore.config import Config
 from botocore.credentials import RefreshableCredentials
 from botocore.session import get_session
 
 log = logging.getLogger("logserv-cw-connector")
 
 SESSION_NAME = "logserv-cw-connector"
+
+# Explicit client settings: standard retry mode and fixed timeouts.
+DEFAULT_MAX_ATTEMPTS = 5
+CONNECT_TIMEOUT_SECONDS = 60
+READ_TIMEOUT_SECONDS = 60
+
+
+def client_config():
+    """Return the botocore Config used by every S3 and CloudWatch Logs client."""
+    return Config(
+        retries={"mode": "standard", "max_attempts": DEFAULT_MAX_ATTEMPTS},
+        connect_timeout=CONNECT_TIMEOUT_SECONDS,
+        read_timeout=READ_TIMEOUT_SECONDS,
+    )
 
 
 def make_client(service, region, role_arn=None, sts_region=None):
@@ -25,7 +40,7 @@ def make_client(service, region, role_arn=None, sts_region=None):
                    boto3's default region resolution applies (previous behaviour).
     """
     if not role_arn:
-        return boto3.client(service, region_name=region)
+        return boto3.client(service, region_name=region, config=client_config())
 
     log.info("Creating %s client with role assumption: %s (STS region: %s)",
              service, role_arn, sts_region or "default")
@@ -53,4 +68,4 @@ def make_client(service, region, role_arn=None, sts_region=None):
     session = get_session()
     session._credentials = refreshable
     boto_session = boto3.Session(botocore_session=session)
-    return boto_session.client(service, region_name=region)
+    return boto_session.client(service, region_name=region, config=client_config())

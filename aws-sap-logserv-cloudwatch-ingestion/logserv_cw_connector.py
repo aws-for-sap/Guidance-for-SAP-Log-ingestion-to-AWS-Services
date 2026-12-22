@@ -29,7 +29,8 @@ from connector.cursor import (
     flush_checkpoint, finalize_cursor, CursorConflictError,
 )
 from connector.run_log import S3LogHandler
-from connector.clients import make_client
+from connector.clients import make_client, client_config
+from connector.timeutil import parse_utc_datetime
 from connector.cw_filter import load_creation_times, filter_pre_creation
 from connector.runtime_budget import RuntimeBudget
 from connector import lock as s3_lock
@@ -79,9 +80,11 @@ def parse_args():
         description="logserv-cw-connector v1.1 — S3 logs → CloudWatch Logs")
     p.add_argument("--config", required=True, help="Path to YAML config file")
     p.add_argument("--start-datetime", default=None,
-                   help="Start datetime inclusive, UTC, YYYY-MM-DDTHH:MM")
+                   help="Start datetime inclusive, YYYY-MM-DDTHH:MM. "
+                        "Read as UTC; an offset such as +02:00 is converted to UTC")
     p.add_argument("--end-datetime", default=None,
-                   help="End datetime exclusive, UTC, YYYY-MM-DDTHH:MM")
+                   help="End datetime exclusive, YYYY-MM-DDTHH:MM. "
+                        "Read as UTC; an offset such as +02:00 is converted to UTC")
     p.add_argument("--mode", default="dry-run", choices=["dry-run", "preview", "live"],
                    help="Execution mode (default: dry-run)")
     p.add_argument("--continue", dest="continue_flag", action="store_true",
@@ -221,7 +224,7 @@ def run_window(config, start_dt, end_dt, budget, continue_flag, mode,
     lock_refresh_seconds = config.get("_lock_refresh_seconds",
                                       DEFAULT_LOCK_REFRESH_SECONDS)
 
-    ws_s3 = boto3.client("s3", region_name=ws["region"])
+    ws_s3 = boto3.client("s3", region_name=ws["region"], config=client_config())
     cw = make_client("logs", cw_cfg["region"], cw_cfg.get("role_arn"), sts_region=ws["region"])
     creation_times = load_creation_times(cw)
 
@@ -331,7 +334,7 @@ def _process_source(config, source, source_id, ws_s3, cw, rules,
     results, total_bytes, missing_retry_keys = enumerate_s3_objects(
         s3, source["bucket"], source["prefix"], start_dt, end_dt,
         max_files, t0, cursor=cursor if continue_flag else None,
-        file_extensions=(".json", ".csv", ".log"))
+        file_extensions=(".json", ".csv", ".log", ".json.gz", ".csv.gz", ".log.gz"))
     log.info("Found %d files (%.1f MB) [%s]", len(results), total_bytes / 1_048_576, fmt_elapsed(t0))
 
     # Remove missing retry keys from loaded_failed
@@ -808,7 +811,7 @@ def main():
     now_utc = datetime.now(timezone.utc)
     run_date = now_utc.strftime("%Y-%m-%d")
     run_timestamp = now_utc.strftime("%Y%m%d_%H%M%S")
-    ws_s3 = boto3.client("s3", region_name=ws["region"])
+    ws_s3 = boto3.client("s3", region_name=ws["region"], config=client_config())
     s3_log_handler = S3LogHandler(ws_s3, ws["bucket"], ws["prefix"],
                                   run_date, run_timestamp, args.mode)
     s3_log_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s",
@@ -824,8 +827,8 @@ def main():
         log.info("Loaded %d group definitions from %s",
                  len(rules.get("groups", {})), config["rules_file"])
 
-        start_dt = datetime.fromisoformat(args.start_datetime).replace(tzinfo=timezone.utc)
-        end_dt = datetime.fromisoformat(args.end_datetime).replace(tzinfo=timezone.utc)
+        start_dt = parse_utc_datetime(args.start_datetime)
+        end_dt = parse_utc_datetime(args.end_datetime)
         if end_dt <= start_dt:
             print("ERROR: --end-datetime must be after --start-datetime", file=sys.stderr)
             sys.exit(1)

@@ -39,13 +39,13 @@ log_locations:
 
 # ---- Log groups to analyze (CROSS-ACCOUNT reader role covers them all) -----------
 # Reader role is assumed by the runtime execution role (R1). One ARN covers every
-# group below (v5.8.5). Replace <SOURCE_ACCT> with the real source account.
-default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::<SOURCE_ACCT>:role/ai-log-analyst-cw-reader"
+# group below (v5.8.5). Replace <INGESTION_ACCT> with the Ingestion account ID.
+default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::<INGESTION_ACCT>:role/ai-log-analyst-cw-reader"
 # default_assume_role_region_on_all_cw_log_groups: ""   # blank = us-east-1
 
 cloudwatch_log_groups_to_process:
-  - cloudwatch_log_group: "/enterprise/sap-os/sap-app-1.example.com:messages-*"
-  - cloudwatch_log_group: "/enterprise/sap-os/sap-hana-1.example.com"
+  - cloudwatch_log_group: "/enterprise/sap-os/sap-app-1.example.internal:messages-*"
+  - cloudwatch_log_group: "/enterprise/sap-os/sap-hana-1.example.internal"
   # Trailing-wildcard example (expands via DescribeLogGroups at runtime):
   # - cloudwatch_log_group: "/sap/prd/*"
 
@@ -70,4 +70,4 @@ number_of_days_to_look_back: 1
 #   - "SAP application issues (example: batch jobs, interfaces, business processes)"
 
 # ---- Notifications: inherit from defaults (SNS off unless topic_arn set there) ---
-# topic_arn: "arn:aws:sns:us-east-1:<HOST_ACCT>:ai-log-analyst-reports"
+# topic_arn: "arn:aws:sns:us-east-1:<AIOPS_ACCT>:ai-log-analyst-reports"

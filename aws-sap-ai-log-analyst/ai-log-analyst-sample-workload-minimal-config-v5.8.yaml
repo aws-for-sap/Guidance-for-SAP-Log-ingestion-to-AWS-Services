@@ -40,8 +40,8 @@
 
 # EXAMPLE WITH LOG STREAM FILTERING:
 # cloudwatch_log_groups_to_process:
-#   - cloudwatch_log_group: "/enterprise/sap-os/sap-server-1.example.com"              # no stream filter - queries all streams
-#   - cloudwatch_log_group: "/enterprise/sap-os/sap-server-2.example.com:messages-*"   # only streams whose name starts with "messages-"
+#   - cloudwatch_log_group: "/enterprise/sap-os/sap-server-1.example.internal"              # no stream filter - queries all streams
+#   - cloudwatch_log_group: "/enterprise/sap-os/sap-server-2.example.internal:messages-*"   # only streams whose name starts with "messages-"
 
 #EXAMPLE WITH MULTIPLE LOG GROUPS and no log stream filtering
 #cloudwatch_log_groups_to_process:
@@ -57,11 +57,11 @@
 #   - cloudwatch_log_group: "/sap/prd/*:messages-*"             # wildcard log group + stream filter combined
 
 # EXAMPLE WITH CROSS-ACCOUNT LOG GROUP QUERYING: 
-# (if you need to query CW logs in a different account from the one running the AWS AI Log Analyst code)
+# (if you need to query CW logs in a different account from the one running the SAP AI Log Analyst code)
 #
 # Use assume_role_arn to query log groups in another AWS account.
-# The target account must have a role with a trust policy allowing this account to assume it,
-# and permissions for logs:StartQuery, logs:GetQueryResults, logs:DescribeLogGroups.
+# The Ingestion account must have a role with a trust policy allowing the AIOps account to assume it,
+# and permissions for logs:StartQuery, logs:GetQueryResults, logs:StopQuery, logs:DescribeLogGroups.
 # See IAM examples in the main python code comments.
 #
 # assume_role_region is optional — only needed if the remote log groups are in a different
@@ -76,16 +76,16 @@
 #
 #   # Cross-account log group
 #   - cloudwatch_log_group: "/sap/prd/hana"
-#     assume_role_arn: "arn:aws:iam::111122223333:role/CrossAccountCWLogsReader"
+#     assume_role_arn: "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"
 #
 #   # Cross-account + cross-region log group
 #   - cloudwatch_log_group: "/sap/prd/basis"
-#     assume_role_arn: "arn:aws:iam::444455556666:role/CrossAccountCWLogsReader"
+#     assume_role_arn: "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"
 #     assume_role_region: "eu-west-1"
 #
 #   # YAML anchor trick — define the role ARN once, reuse for multiple log groups in the same account:
 #   - cloudwatch_log_group: "/sap/prd/hana"
-#     assume_role_arn: &prod_role "arn:aws:iam::111122223333:role/CWLogsReader"
+#     assume_role_arn: &prod_role "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"
 #
 #   - cloudwatch_log_group: "/sap/prd/basis"
 #     assume_role_arn: *prod_role
@@ -117,7 +117,7 @@
 #       "not set" and also cancels a value set in ai-log-analyst-customer-defaults.yaml.
 # IMPORTANT: Protect your YAML config files with appropriate file system permissions.
 #            These settings control which AWS accounts this tool accesses.
-#default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::111122223333:role/CrossAccountCWLogsReader"
+#default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"
 #default_assume_role_region_on_all_cw_log_groups: "eu-west-1"
 
 #cloudwatch_log_groups_to_process:
@@ -287,7 +287,7 @@ system_prompt: "You are an IT expert in SAP Basis Administration, SAP applicatio
 # How it works:
     # Uses algorithmic pattern detection (drain3) and AI classification (Claude Sonnet via Amazon Bedrock) to compress raw logs by 75-95% while preserving all errors, anomalies, and operationally significant events. It processes any text-based log format from any system — SAP, Linux, Kubernetes, databases, etc. — with zero prior configuration. The compressed output is a structured, analysis-ready document designed to feed directly into downstream AI analysis or incident response workflows.
     
-    # Other benefits:  This solution may also:
+    # Other benefits:  This program may also:
     #   - Increase analysis accuracy by giving the analysis LLM pre-structured log data with statistical analysis of patterns and pre-classified templated log lines.
     #   - Prevent guardrail triggering by reducing the repetition of phrases like 'process killed' or 'user login failed' that may trigger violence or misconduct filters (since we template each log line type and only list it once with stats).
 # 
@@ -340,7 +340,7 @@ prompt_template_location: "./"
 # Use case: central team owns defaults in one location, workload teams own their YAMLs elsewhere
 # Can be a local path or S3 URI
 #   customer_defaults_location:
-#     path: "s3://central-team-bucket/ai-log-analyst/defaults/"
+#     path: "s3://amzn-s3-demo-bucket/ai-log-analyst/defaults/"
 #     region: "us-east-1"
 customer_defaults_location: "./"
 
@@ -378,7 +378,7 @@ s3_kms_key_arn: ""
 # Data Lake Output (optional)
 #--------------------------------
 #
-# WARNING: You must set data lake retention policies outside this code since this code doesn't delete older data lake objects (code v5.8.4)!
+# WARNING: You must set data lake retention policies outside this code since this code does not delete older data lake objects (code v5.8.5)!
 #
 # When enabled, writes structured JSON files to partitioned S3 paths after each run.
 # Files are queryable via Athena, Glue, or QuickSight without re-running the tool.

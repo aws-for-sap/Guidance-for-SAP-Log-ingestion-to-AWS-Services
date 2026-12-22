@@ -1,7 +1,7 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP AI Log Analyst on Amazon Bedrock AgentCore Runtime
+# SAP AI Log Analyst on Amazon Bedrock AgentCore Runtime
 
 This folder holds the files for deployment option B. The [main README](../../README.md#option-b-amazon-bedrock-agentcore-runtime) has the deployment steps. This README is the reference for the AWS Identity and Access Management (IAM) policies, the build files, the invoke payload and the recovery steps.
 
@@ -13,14 +13,14 @@ Figure 1: SAP AI Log Analyst architecture for deployment option B (Amazon Bedroc
 
 ![Architecture diagram of the SAP AI Log Analyst on Amazon Bedrock AgentCore Runtime, started by a client or a schedule](architecture-agentcore.png)
 
-The figure shows one run. A client, a cron host or Amazon EventBridge Scheduler invokes the runtime. The runtime reads its configuration from the Amazon S3 workspace bucket and writes the report, the dashboard and the run log to it. Operators upload the configuration to the bucket. It queries Amazon CloudWatch Logs in the analyst account and, through a reader role, in the SAP workload account. It invokes Amazon Bedrock and, optionally, publishes the report to an Amazon Simple Notification Service (Amazon SNS) topic. A client downloads the outputs from the bucket unless it runs with `--no-tail`. The figure does not draw this download. The figure does not draw the deploy path or the IAM roles.
+The figure shows one run. A client, a cron host or Amazon EventBridge Scheduler invokes the runtime. The runtime reads its configuration from the Amazon S3 data lake bucket and writes the report, the dashboard and the run log to it. Operators upload the configuration to the bucket. It assumes a reader role to query Amazon CloudWatch Logs in the Ingestion account of each of two other Regions. It invokes Amazon Bedrock and, optionally, publishes the report to an Amazon Simple Notification Service (Amazon SNS) topic. A client downloads the outputs from the bucket unless it runs with `--no-tail`. The figure does not draw this download. The figure does not draw the deploy path or the IAM roles.
 
 A run follows these steps:
 
 1. A caller, such as the client `client/run_ai_log_analyst.py`, calls `InvokeAgentRuntime` with a JSON payload. The caller holds invoke-only permission (R2).
 2. The entrypoint wrapper `stage/agentcore_entrypoint.py` checks the payload and returns `{"status":"started"}` in seconds.
 3. The wrapper runs the unchanged program `app/ai-log-analyst-v5-8-5.py` as a child process, in a working folder under `/tmp`. While it runs, `/ping` reports `HealthyBusy`.
-4. The program runs as the runtime execution role (R1). It reads its config from Amazon S3 and queries the log groups, through reader roles for other accounts.
+4. The program runs as the runtime execution role (R1). It reads its config from Amazon S3 and queries the log groups. For log groups in an Ingestion account, it uses a reader role.
 5. The program calls Amazon Bedrock, then writes the report, the dashboard and the run log to Amazon S3.
 6. The caller polls the same session for the log tail, then downloads the outputs from Amazon S3.
 
@@ -67,12 +67,12 @@ These rules apply:
 - `customer_defaults_location` is required for configs in Amazon S3.
 - Keep the local `/tmp` path in `log_locations`, so that the run log is complete. The program builds the log locally and uploads it.
 - The S3 locations must be under `ai-log-analyst/` in a bucket that R1 can write.
-- The sample `sample-config/my-workload.yaml` names the reader role `ai-log-analyst-cw-reader`, the role that the README creates. Replace `<SOURCE_ACCT>` with the log account ID, or remove the line when all log groups are in the host account.
+- The sample `sample-config/my-workload.yaml` names the reader role `ai-log-analyst-cw-reader`, the role that the README creates. Replace `<INGESTION_ACCT>` with the Ingestion account ID, or remove the line when all log groups are in the AIOps account.
 - Direct email is not available, because the container has no mail transfer agent. Use Amazon SNS instead.
 
 ## IAM roles
 
-The option uses five roles. Replace `<HOST_ACCT>` with the account that runs the runtime, for example `111122223333`. Replace `<REGION>` with the host Region, for example `us-east-1`. An administrator creates R1 and R4 before the deploy, because R3 cannot create roles.
+The option uses five roles. The examples use the AIOps account ID `111122223333` and the Ingestion account ID `444455556666`. Replace them with your IDs. Replace `<REGION>` with the AIOps Region, for example `us-east-1`. An administrator creates R1 and R4 before the deploy, because R3 cannot create roles.
 
 ### Runtime execution role (R1)
 
@@ -88,27 +88,27 @@ This role is the identity of the container, and the only role that calls Amazon 
         "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6*",
         "arn:aws:bedrock:us-east-2::foundation-model/anthropic.claude-sonnet-4-6*",
         "arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-4-6*",
-        "arn:aws:bedrock:*:<HOST_ACCT>:inference-profile/us.anthropic.claude-sonnet-4-6*"
+        "arn:aws:bedrock:*:111122223333:inference-profile/us.anthropic.claude-sonnet-4-6*"
       ] },
     { "Sid": "BedrockGuardrail", "Effect": "Allow",
       "Action": ["bedrock:ApplyGuardrail"],
-      "Resource": "arn:aws:bedrock:<REGION>:<HOST_ACCT>:guardrail/*" },
+      "Resource": "arn:aws:bedrock:<REGION>:111122223333:guardrail/*" },
     { "Sid": "StsCallerIdentity", "Effect": "Allow",
       "Action": "sts:GetCallerIdentity", "Resource": "*" },
     { "Sid": "AssumeCrossAccountReaders", "Effect": "Allow",
       "Action": ["sts:AssumeRole"],
-      "Resource": "arn:aws:iam::<SOURCE_ACCT>:role/ai-log-analyst-cw-reader" },
+      "Resource": "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader" },
     { "Sid": "LocalLogsDescribe", "Effect": "Allow",
       "Action": ["logs:DescribeLogGroups"],
-      "Resource": "arn:aws:logs:<REGION>:<HOST_ACCT>:log-group:*" },
+      "Resource": "arn:aws:logs:<REGION>:111122223333:log-group:*" },
     { "Sid": "LocalLogsInsightsStartQuery", "Effect": "Allow",
       "Action": ["logs:StartQuery"],
       "Resource": [
-        "arn:aws:logs:<REGION>:<HOST_ACCT>:log-group:<LOG_PATTERN>",
-        "arn:aws:logs:<REGION>:<HOST_ACCT>:log-group:<LOG_PATTERN>:*"
+        "arn:aws:logs:<REGION>:111122223333:log-group:<LOG_PATTERN>",
+        "arn:aws:logs:<REGION>:111122223333:log-group:<LOG_PATTERN>:*"
       ] },
     { "Sid": "LogsInsightsGetResults", "Effect": "Allow",
-      "Action": ["logs:GetQueryResults"],
+      "Action": ["logs:GetQueryResults", "logs:StopQuery"],
       "Resource": "*" },
     { "Sid": "BedrockFirstUseModelSubscribe", "Effect": "Allow",
       "Action": ["aws-marketplace:Subscribe", "aws-marketplace:ViewSubscriptions"],
@@ -124,7 +124,7 @@ This role is the identity of the container, and the only role that calls Amazon 
       "Resource": "arn:aws:s3:::<BUCKET>/ai-log-analyst/config/*" },
     { "Sid": "SnsPublishNotifications", "Effect": "Allow",
       "Action": ["sns:Publish"],
-      "Resource": "arn:aws:sns:<REGION>:<HOST_ACCT>:<TOPIC_NAME>" }
+      "Resource": "arn:aws:sns:<REGION>:111122223333:<TOPIC_NAME>" }
   ]
 }
 ```
@@ -137,7 +137,7 @@ These notes apply to R1:
 - Remove `BedrockGuardrail` when you use no guardrail, and `SnsPublishNotifications` when Amazon SNS is off.
 - Remove `BedrockFirstUseModelSubscribe` after the first successful run.
 - For server-side encryption with AWS Key Management Service (AWS KMS) keys, add `kms:GenerateDataKey` and `kms:Decrypt` on the key ARN. Allow the role in the key policy.
-- `<LOG_PATTERN>` limits the log groups in the host account, for example `/sap/*`. `GetQueryResults` stays `*`, because it takes a query ID.
+- `<LOG_PATTERN>` limits the log groups in the AIOps account, for example `/sap/*`. `GetQueryResults` stays `*`, because it takes a query ID.
 
 Save this trust policy as `r1-trust.json`:
 
@@ -149,8 +149,8 @@ Save this trust policy as `r1-trust.json`:
     "Principal": { "Service": "bedrock-agentcore.amazonaws.com" },
     "Action": "sts:AssumeRole",
     "Condition": {
-      "StringEquals": { "aws:SourceAccount": "<HOST_ACCT>" },
-      "ArnLike": { "aws:SourceArn": "arn:aws:bedrock-agentcore:<REGION>:<HOST_ACCT>:*" }
+      "StringEquals": { "aws:SourceAccount": "111122223333" },
+      "ArnLike": { "aws:SourceArn": "arn:aws:bedrock-agentcore:<REGION>:111122223333:*" }
     }
   }]
 }
@@ -178,7 +178,7 @@ AWS CodeBuild builds the ARM64 image with this role. Save this trust policy as `
     "Effect": "Allow",
     "Principal": { "Service": "codebuild.amazonaws.com" },
     "Action": "sts:AssumeRole",
-    "Condition": { "StringEquals": { "aws:SourceAccount": "<HOST_ACCT>" } }
+    "Condition": { "StringEquals": { "aws:SourceAccount": "111122223333" } }
   }]
 }
 ```
@@ -192,14 +192,14 @@ Save this permissions policy as `r4-policy.json`:
     { "Sid": "EcrAuth", "Effect": "Allow", "Action": ["ecr:GetAuthorizationToken"], "Resource": "*" },
     { "Sid": "EcrPush", "Effect": "Allow",
       "Action": ["ecr:BatchCheckLayerAvailability","ecr:BatchGetImage","ecr:GetDownloadUrlForLayer","ecr:PutImage","ecr:InitiateLayerUpload","ecr:UploadLayerPart","ecr:CompleteLayerUpload"],
-      "Resource": "arn:aws:ecr:<REGION>:<HOST_ACCT>:repository/bedrock-agentcore-ai_log_analyst" },
+      "Resource": "arn:aws:ecr:<REGION>:111122223333:repository/bedrock-agentcore-ai_log_analyst" },
     { "Sid": "BuildLogs", "Effect": "Allow",
       "Action": ["logs:CreateLogGroup","logs:CreateLogStream","logs:PutLogEvents"],
-      "Resource": "arn:aws:logs:<REGION>:<HOST_ACCT>:log-group:/aws/codebuild/bedrock-agentcore-*" },
+      "Resource": "arn:aws:logs:<REGION>:111122223333:log-group:/aws/codebuild/bedrock-agentcore-*" },
     { "Sid": "BuildSource", "Effect": "Allow",
       "Action": ["s3:GetObject","s3:PutObject","s3:ListBucket"],
-      "Resource": ["arn:aws:s3:::bedrock-agentcore-codebuild-sources-<HOST_ACCT>-<REGION>","arn:aws:s3:::bedrock-agentcore-codebuild-sources-<HOST_ACCT>-<REGION>/*"],
-      "Condition": { "StringEquals": { "s3:ResourceAccount": "<HOST_ACCT>" } } }
+      "Resource": ["arn:aws:s3:::bedrock-agentcore-codebuild-sources-111122223333-<REGION>","arn:aws:s3:::bedrock-agentcore-codebuild-sources-111122223333-<REGION>/*"],
+      "Condition": { "StringEquals": { "s3:ResourceAccount": "111122223333" } } }
   ]
 }
 ```
@@ -223,7 +223,7 @@ Attach this policy to the identity that starts runs:
   "Statement": [
     { "Sid": "InvokeRuntime", "Effect": "Allow",
       "Action": ["bedrock-agentcore:InvokeAgentRuntime"],
-      "Resource": "arn:aws:bedrock-agentcore:<REGION>:<HOST_ACCT>:runtime/<RUNTIME_ID>" },
+      "Resource": "arn:aws:bedrock-agentcore:<REGION>:111122223333:runtime/<RUNTIME_ID>" },
     { "Sid": "ClientReadOutputsAndConfig", "Effect": "Allow",
       "Action": ["s3:GetObject", "s3:ListBucket"],
       "Resource": [
@@ -245,26 +245,26 @@ Attach this policy to the identity that runs `configure_launch.py`:
   "Version": "2012-10-17",
   "Statement": [
     { "Sid": "ReadPreCreatedRoles", "Effect": "Allow", "Action": ["iam:GetRole"],
-      "Resource": ["arn:aws:iam::<HOST_ACCT>:role/AmazonBedrockAgentCore-aila-exec","arn:aws:iam::<HOST_ACCT>:role/AmazonBedrockAgentCore-aila-codebuild"] },
+      "Resource": ["arn:aws:iam::111122223333:role/AmazonBedrockAgentCore-aila-exec","arn:aws:iam::111122223333:role/AmazonBedrockAgentCore-aila-codebuild"] },
     { "Sid": "PassRuntimeRoleToAgentCore", "Effect": "Allow", "Action": ["iam:PassRole"],
-      "Resource": "arn:aws:iam::<HOST_ACCT>:role/AmazonBedrockAgentCore-aila-exec",
+      "Resource": "arn:aws:iam::111122223333:role/AmazonBedrockAgentCore-aila-exec",
       "Condition": { "StringEquals": { "iam:PassedToService": "bedrock-agentcore.amazonaws.com" } } },
     { "Sid": "PassBuildRoleToCodeBuild", "Effect": "Allow", "Action": ["iam:PassRole"],
-      "Resource": "arn:aws:iam::<HOST_ACCT>:role/AmazonBedrockAgentCore-aila-codebuild",
+      "Resource": "arn:aws:iam::111122223333:role/AmazonBedrockAgentCore-aila-codebuild",
       "Condition": { "StringEquals": { "iam:PassedToService": "codebuild.amazonaws.com" } } },
     { "Sid": "CodeBuildProjectAccess", "Effect": "Allow",
       "Action": ["codebuild:StartBuild","codebuild:BatchGetBuilds","codebuild:ListBuildsForProject","codebuild:CreateProject","codebuild:UpdateProject","codebuild:BatchGetProjects"],
-      "Resource": ["arn:aws:codebuild:<REGION>:<HOST_ACCT>:project/bedrock-agentcore-*","arn:aws:codebuild:<REGION>:<HOST_ACCT>:build/bedrock-agentcore-*"] },
+      "Resource": ["arn:aws:codebuild:<REGION>:111122223333:project/bedrock-agentcore-*","arn:aws:codebuild:<REGION>:111122223333:build/bedrock-agentcore-*"] },
     { "Sid": "CodeBuildListAccess", "Effect": "Allow", "Action": ["codebuild:ListProjects"], "Resource": "*" },
     { "Sid": "CloudWatchLogsAccess", "Effect": "Allow",
       "Action": ["logs:GetLogEvents","logs:DescribeLogGroups","logs:DescribeLogStreams"],
-      "Resource": ["arn:aws:logs:<REGION>:<HOST_ACCT>:log-group:/aws/bedrock-agentcore/*","arn:aws:logs:<REGION>:<HOST_ACCT>:log-group:/aws/codebuild/*"] },
+      "Resource": ["arn:aws:logs:<REGION>:111122223333:log-group:/aws/bedrock-agentcore/*","arn:aws:logs:<REGION>:111122223333:log-group:/aws/codebuild/*"] },
     { "Sid": "BuildSourceBucket", "Effect": "Allow",
       "Action": ["s3:GetObject","s3:PutObject","s3:ListBucket","s3:CreateBucket","s3:PutLifecycleConfiguration"],
-      "Resource": ["arn:aws:s3:::bedrock-agentcore-codebuild-sources-<HOST_ACCT>-<REGION>","arn:aws:s3:::bedrock-agentcore-codebuild-sources-<HOST_ACCT>-<REGION>/*"] },
+      "Resource": ["arn:aws:s3:::bedrock-agentcore-codebuild-sources-111122223333-<REGION>","arn:aws:s3:::bedrock-agentcore-codebuild-sources-111122223333-<REGION>/*"] },
     { "Sid": "ECRRepositoryAccess", "Effect": "Allow",
       "Action": ["ecr:CreateRepository","ecr:DescribeRepositories","ecr:GetRepositoryPolicy","ecr:InitiateLayerUpload","ecr:CompleteLayerUpload","ecr:PutImage","ecr:UploadLayerPart","ecr:BatchCheckLayerAvailability","ecr:GetDownloadUrlForLayer","ecr:BatchGetImage","ecr:ListImages","ecr:TagResource"],
-      "Resource": "arn:aws:ecr:<REGION>:<HOST_ACCT>:repository/bedrock-agentcore-ai_log_analyst" },
+      "Resource": "arn:aws:ecr:<REGION>:111122223333:repository/bedrock-agentcore-ai_log_analyst" },
     { "Sid": "ECRAuthorizationAccess", "Effect": "Allow", "Action": ["ecr:GetAuthorizationToken"], "Resource": "*" },
     { "Sid": "AgentCoreCreateRuntimeThisRegion", "Effect": "Allow",
       "Action": ["bedrock-agentcore:CreateAgentRuntime"],
@@ -277,14 +277,14 @@ Attach this policy to the identity that runs `configure_launch.py`:
     { "Sid": "AgentCoreThisRuntimeOnly", "Effect": "Allow",
       "Action": ["bedrock-agentcore:UpdateAgentRuntime","bedrock-agentcore:GetAgentRuntime","bedrock-agentcore:DeleteAgentRuntime","bedrock-agentcore:CreateAgentRuntimeEndpoint","bedrock-agentcore:UpdateAgentRuntimeEndpoint","bedrock-agentcore:GetAgentRuntimeEndpoint","bedrock-agentcore:DeleteAgentRuntimeEndpoint"],
       "Resource": [
-        "arn:aws:bedrock-agentcore:<REGION>:<HOST_ACCT>:runtime/ai_log_analyst-*",
-        "arn:aws:bedrock-agentcore:<REGION>:<HOST_ACCT>:runtime/ai_log_analyst-*/runtime-endpoint/*"
+        "arn:aws:bedrock-agentcore:<REGION>:111122223333:runtime/ai_log_analyst-*",
+        "arn:aws:bedrock-agentcore:<REGION>:111122223333:runtime/ai_log_analyst-*/runtime-endpoint/*"
       ] },
     { "Sid": "AgentCoreThisWorkloadIdentityOnly", "Effect": "Allow",
       "Action": ["bedrock-agentcore:CreateWorkloadIdentity","bedrock-agentcore:GetWorkloadIdentity","bedrock-agentcore:UpdateWorkloadIdentity","bedrock-agentcore:DeleteWorkloadIdentity","bedrock-agentcore:ListWorkloadIdentities"],
       "Resource": [
-        "arn:aws:bedrock-agentcore:*:<HOST_ACCT>:workload-identity-directory/default",
-        "arn:aws:bedrock-agentcore:*:<HOST_ACCT>:workload-identity-directory/default/workload-identity/ai_log_analyst*"
+        "arn:aws:bedrock-agentcore:*:111122223333:workload-identity-directory/default",
+        "arn:aws:bedrock-agentcore:*:111122223333:workload-identity-directory/default/workload-identity/ai_log_analyst*"
       ] }
   ]
 }
@@ -299,7 +299,7 @@ These notes apply to R3:
 - If you change `agent_name` in `configure_launch.py`, change the `ai_log_analyst` patterns too.
 - Detach R3 from the deploy identity when you do not plan another deploy.
 
-### Reader role in each log account
+### Reader role in each Ingestion account
 
 For log groups in another account, create a read-only role in that account, trusted by R1. Use this permissions policy:
 
@@ -308,13 +308,14 @@ For log groups in another account, create a read-only role in that account, trus
   "Version": "2012-10-17",
   "Statement": [
     { "Sid": "LogsDescribe", "Effect": "Allow", "Action": "logs:DescribeLogGroups",
-      "Resource": "arn:aws:logs:<LOG_REGION>:<SOURCE_ACCT>:log-group:*" },
+      "Resource": "arn:aws:logs:<LOG_REGION>:444455556666:log-group:*" },
     { "Sid": "LogsInsightsStartQuery", "Effect": "Allow", "Action": "logs:StartQuery",
       "Resource": [
-        "arn:aws:logs:<LOG_REGION>:<SOURCE_ACCT>:log-group:<LOG_PATTERN>",
-        "arn:aws:logs:<LOG_REGION>:<SOURCE_ACCT>:log-group:<LOG_PATTERN>:*"
+        "arn:aws:logs:<LOG_REGION>:444455556666:log-group:<LOG_PATTERN>",
+        "arn:aws:logs:<LOG_REGION>:444455556666:log-group:<LOG_PATTERN>:*"
       ] },
-    { "Sid": "LogsInsightsGetResults", "Effect": "Allow", "Action": "logs:GetQueryResults", "Resource": "*" }
+    { "Sid": "LogsInsightsGetResults", "Effect": "Allow", "Action": "logs:GetQueryResults", "Resource": "*" },
+    { "Sid": "LogsInsightsStopQuery", "Effect": "Allow", "Action": "logs:StopQuery", "Resource": "*" }
   ]
 }
 ```
@@ -326,7 +327,7 @@ Use this trust policy:
   "Version": "2012-10-17",
   "Statement": [{
     "Effect": "Allow",
-    "Principal": { "AWS": "arn:aws:iam::<HOST_ACCT>:role/AmazonBedrockAgentCore-aila-exec" },
+    "Principal": { "AWS": "arn:aws:iam::111122223333:role/AmazonBedrockAgentCore-aila-exec" },
     "Action": "sts:AssumeRole"
   }]
 }
@@ -340,7 +341,7 @@ aws iam put-role-policy --role-name ai-log-analyst-cw-reader --policy-name cw-lo
   --policy-document file://perms.json
 ```
 
-Remote queries count against the CloudWatch Logs quotas of the log account. In the same organization, you can add an `aws:PrincipalOrgID` condition to the trust policy.
+Remote queries count against the CloudWatch Logs quotas of the Ingestion account. In the same organization, you can add an `aws:PrincipalOrgID` condition to the trust policy.
 
 ## Build and launch
 
@@ -374,8 +375,8 @@ Build and push the image with these commands:
 
 ```bash
 aws ecr create-repository --repository-name ai-log-analyst --region <REGION>
-aws ecr get-login-password --region <REGION> | docker login --username AWS --password-stdin <HOST_ACCT>.dkr.ecr.<REGION>.amazonaws.com
-docker buildx build --platform linux/arm64 -t <HOST_ACCT>.dkr.ecr.<REGION>.amazonaws.com/ai-log-analyst:v5.8.5 --push .
+aws ecr get-login-password --region <REGION> | docker login --username AWS --password-stdin 111122223333.dkr.ecr.<REGION>.amazonaws.com
+docker buildx build --platform linux/arm64 -t 111122223333.dkr.ecr.<REGION>.amazonaws.com/ai-log-analyst:v5.8.5 --push .
 ```
 
 Then create the runtime with `CreateAgentRuntime`, with the image URI, R1 and `metadataConfiguration={"requireMMDSV2": true}`. To ship an update, push a new tag and call `UpdateAgentRuntime`. For a reproducible build, pin the base image by digest.
@@ -431,7 +432,7 @@ The invoke returns at once, so collect the outcome from these sources:
 
 - Amazon SNS, when `topic_arn` is set, sends the text report at the end of the run.
 - The report, the dashboard and the run log appear in Amazon S3. The run log ends with `Total runtime`.
-- The container output goes to CloudWatch Logs in the host account, for operators only.
+- The container output goes to CloudWatch Logs in the AIOps account, for operators only.
 
 ## Redeploy and recover
 

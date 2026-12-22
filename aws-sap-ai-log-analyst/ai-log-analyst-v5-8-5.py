@@ -97,10 +97,10 @@ print ("")
 #         
 # [4] CROSS-ACCOUNT LOG QUERYING (OPTIONAL):
 #     If you need to query CloudWatch Logs in a different AWS account, add assume_role_arn to the
-#     log group entry in your YAML config. The target account must have a role with:
-#       - A trust policy allowing the source account to assume it
-#       - Permissions: logs:StartQuery, logs:GetQueryResults, logs:DescribeLogGroups
-#     The source account/role needs: sts:AssumeRole permission on the target role ARN.
+#     log group entry in your YAML config. The Ingestion account must have a role with:
+#       - A trust policy allowing the AIOps account to assume it
+#       - Permissions: logs:StartQuery, logs:GetQueryResults, logs:StopQuery, logs:DescribeLogGroups
+#     The AIOps account role needs: sts:AssumeRole permission on the reader role ARN.
 #     See the "CROSS-ACCOUNT TARGET ROLE EXAMPLE" section below for full IAM examples.
 #
 #     assume_role_region is optional — only needed if the remote log groups are in a different
@@ -134,13 +134,21 @@ print ("")
             "Action": "logs:StartQuery",
             "Resource": [
                 "arn:aws:logs:us-east-1:111122223333:log-group:/sap/*",
-                "arn:aws:logs:us-east-1:111122223333:log-group:/sap/*:*"
+                "arn:aws:logs:us-east-1:111122223333:log-group:/sap/*:*",
+                "arn:aws:logs:us-east-1:111122223333:log-group:/sap-logserv/*",
+                "arn:aws:logs:us-east-1:111122223333:log-group:/sap-logserv/*:*"
             ]
         },
         {
             "Sid": "LogsGetQueryResultsTakesQueryIdSoResourceIsStar",
             "Effect": "Allow",
             "Action": "logs:GetQueryResults",
+            "Resource": "*"
+        },
+        {
+            "Sid": "LogsStopQueryTakesQueryIdSoResourceIsStar",
+            "Effect": "Allow",
+            "Action": "logs:StopQuery",
             "Resource": "*"
         },
         {
@@ -170,7 +178,7 @@ print ("")
             "Sid": "AllowAssumeRoleForCrossAccountCWLogs",
             "Effect": "Allow",
             "Action": "sts:AssumeRole",
-            "Resource": "arn:aws:iam::111122223333:role/CrossAccountCWLogsReader"
+            "Resource": "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"
         },
         {
             "Sid": "S3AccessForConfigsAndOutputs",
@@ -292,16 +300,16 @@ Only needed if any log groups do NOT use `assume_role_arn` (i.e. local log group
 #
 # TWO THINGS MUST BE CONFIGURED:
 #
-#   (A) IN THE ACCOUNT WHERE THIS TOOL RUNS (source account):
+#   (A) IN THE ACCOUNT WHERE THIS TOOL RUNS (AIOps account):
 #       - The IAM role/user running this tool needs sts:AssumeRole permission
-#         on the target role ARN(s). See the IAM policy example above (the sts:AssumeRole statement).
+#         on the reader role ARN(s). See the IAM policy example above (the sts:AssumeRole statement).
 #       - Scope the Resource to the specific target role ARN(s). Do NOT use * in production.
 #
-#   (B) IN EACH ACCOUNT WHOSE LOGS YOU WANT TO QUERY (target account):
+#   (B) IN EACH ACCOUNT WHOSE LOGS YOU WANT TO QUERY (Ingestion account):
 #       - Create an IAM role with:
-#           1. A TRUST POLICY that allows the source account's role/user to assume it
+#           1. A TRUST POLICY that allows the role or user in the AIOps account to assume it
 #           2. A PERMISSIONS POLICY that grants CloudWatch Logs read access
-#              (logs:StartQuery, logs:GetQueryResults, logs:DescribeLogGroups)
+#              (logs:StartQuery, logs:GetQueryResults, logs:StopQuery, logs:DescribeLogGroups)
 #       - Scope the permissions policy Resource to the specific log group ARN(s) needed.
 #       - Use aws:PrincipalOrgID condition in the trust policy if both accounts are in
 #         the same AWS Organization (recommended).
@@ -309,21 +317,21 @@ Only needed if any log groups do NOT use `assume_role_arn` (i.e. local log group
 # IMPORTANT:  These instructions and examples are general advice and you must use your security standards and do your own security review
 #             for proper implementation.
 #
-# DETAILED IAM EXAMPLES FOR THE TARGET ACCOUNT ROLE:
+# DETAILED IAM EXAMPLES FOR THE READER ROLE IN THE INGESTION ACCOUNT:
 # =============================================================================================================
 #
-# The target account must have a role with:
-#   1. A trust policy allowing the source account/role to assume it
+# The Ingestion account must have a role with:
+#   1. A trust policy allowing the AIOps account role to assume it
 #   2. A permissions policy granting CW Logs read access
 #
-# TRUST POLICY EXAMPLE (on the target account role):
+# TRUST POLICY EXAMPLE (on the reader role in the Ingestion account):
 #     {
 #         "Version": "2012-10-17",
 #         "Statement": [
 #             {
 #                 "Effect": "Allow",
 #                 "Principal": {
-#                     "AWS": "arn:aws:iam::444455556666:role/AILogAnalystExecutionRole"
+#                     "AWS": "arn:aws:iam::111122223333:role/AILogAnalystExecutionRole"
 #                 },
 #                 "Action": "sts:AssumeRole",
 #                 "Condition": {
@@ -336,12 +344,12 @@ Only needed if any log groups do NOT use `assume_role_arn` (i.e. local log group
 #     }
 #
 #   NOTES:
-#     - Replace 444455556666 with the AWS account ID where this tool runs.
+#     - Replace 111122223333 with the AIOps account ID, the account where this tool runs.
 #     - Replace the Principal ARN with the specific role/user that runs this tool.
 #     - The aws:PrincipalOrgID condition is recommended if both accounts are in the same AWS Organization.
 #       Remove it if they are not in the same Organization.
 #
-# PERMISSIONS POLICY EXAMPLE (on the target account role):
+# PERMISSIONS POLICY EXAMPLE (on the reader role in the Ingestion account):
 #     {
 #         "Version": "2012-10-17",
 #         "Statement": [
@@ -350,15 +358,23 @@ Only needed if any log groups do NOT use `assume_role_arn` (i.e. local log group
 #                 "Action": [
 #                     "logs:StartQuery",
 #                     "logs:GetQueryResults",
+#                     "logs:StopQuery",
 #                     "logs:DescribeLogGroups"
 #                 ],
-#                 "Resource": "arn:aws:logs:*:111122223333:log-group:/sap/*"
+#                 "Resource": [
+#                     "arn:aws:logs:*:444455556666:log-group:/sap/*",
+#                     "arn:aws:logs:*:444455556666:log-group:/sap/*:*",
+#                     "arn:aws:logs:*:444455556666:log-group:/sap-logserv/*",
+#                     "arn:aws:logs:*:444455556666:log-group:/sap-logserv/*:*"
+#                 ]
 #             }
 #         ]
 #     }
 #
 #   NOTES:
 #     - Scope the Resource to the specific log group ARN(s) this tool needs to read.
+#     - /sap/* matches the log groups of the SAP AI Log Analyst toolkit. The CloudWatch Ingestion connector
+#       writes /sap-logserv/*. List both prefixes to read both.
 #     - Do NOT use Resource: * in production.
 #
 # =============================================================================================================
@@ -2291,7 +2307,7 @@ def load_config(config_file):
         default_assume_role_arn_on_all_cw_log_groups = _read_default_role_setting(
             'default_assume_role_arn_on_all_cw_log_groups',
             get_config('default_assume_role_arn_on_all_cw_log_groups', None),
-            _DEFAULT_ROLE_ARN_RE, '"arn:aws:iam::111122223333:role/CWLogsReader"')
+            _DEFAULT_ROLE_ARN_RE, '"arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"')
         default_assume_role_region_on_all_cw_log_groups = _read_default_role_setting(
             'default_assume_role_region_on_all_cw_log_groups',
             get_config('default_assume_role_region_on_all_cw_log_groups', None),
@@ -2517,7 +2533,20 @@ def resolve_log_group_wildcards(log_group_pattern, role_arn=None, region=None):
     Only trailing * is supported (e.g. /sap/p50/*).
     Returns a list of concrete log group name strings.
     If no wildcard is present, returns the original name as a single-element list.
+    A comma-separated list of names and patterns (e.g. /sap/*,/sap-logserv/*) is resolved one entry
+    at a time and the results are merged without duplicates. A log group name cannot contain a comma.
     """
+    if ',' in log_group_pattern:
+        merged_groups = []
+        for part in log_group_pattern.split(','):
+            part = part.strip()
+            if not part:
+                continue
+            for g in resolve_log_group_wildcards(part, role_arn, region):
+                if g not in merged_groups:
+                    merged_groups.append(g)
+        return merged_groups
+
     # If no wildcard, return as-is
     if '*' not in log_group_pattern and '?' not in log_group_pattern:
         return [log_group_pattern]
@@ -2731,9 +2760,47 @@ def _collect_insights_rows(client, query_id, first_result, block_label, max_page
     return rows, True
 
 
-def _report_truncated_blocks(log_group_name, truncated_blocks):
-    # One WARNING (console + report footnotes) per log group, listing the 2-hour blocks that may be
-    # missing log lines because they reached the result limit or couldn't be read completely.
+def _stop_query_quietly(client, query_id):
+    # Best effort: stop a Logs Insights query that this run no longer waits for, so it does not keep
+    # a slot of the account's concurrent query limit. Needs logs:StopQuery; any error is ignored.
+    try:
+        client.stop_query(queryId=query_id)
+    except Exception:
+        pass
+
+
+def _poll_insights_query(client, query_id, block_label, max_wait=120, sleep_func=None):
+    # Poll one Logs Insights query until it is Complete, Failed or Cancelled.
+    # Returns (result, None) when it finished, or (None, reason) after max_wait seconds.
+    # The query is stopped (best effort) on a timeout and on any exception while polling.
+    sleep_func = sleep_func or time.sleep
+    waited = 0
+    try:
+        while True:
+            result = client.get_query_results(queryId=query_id)
+            if result.get('status') in ['Complete', 'Failed', 'Cancelled']:
+                return result, None
+            sleep_func(1)  # nosemgrep: arbitrary-sleep
+            waited += 1
+            if waited >= max_wait:
+                print(f"[!] Timed out waiting for block {block_label}")
+                _stop_query_quietly(client, query_id)
+                return None, f"timed out after {max_wait} seconds"
+    except Exception:
+        _stop_query_quietly(client, query_id)
+        raise
+
+
+def _report_truncated_blocks(log_group_name, truncated_blocks, failed_blocks=None):
+    # WARNINGs (console + report footnotes) per log group: the 2-hour blocks that may be missing log
+    # lines because they reached the result limit or couldn't be read completely, and the blocks that
+    # failed or timed out (failed_blocks = list of (block label, reason); the label holds the UTC time range).
+    if failed_blocks:
+        details = '; '.join(f"{label} UTC ({reason})" for label, reason in sorted(failed_blocks))
+        fmsg = (f"WARNING: {len(failed_blocks)} query block(s) of log group '{log_group_name}' failed or timed out, "
+                f"so ALL log lines in them were NOT analyzed. Time range and reason: {details}.")
+        print(f"[!] {fmsg}")
+        append_footnotes_text(f"{fmsg}\n")
     if not truncated_blocks:
         return
     msg = (f"WARNING: {len(truncated_blocks)} query block(s) of log group '{log_group_name}' reached the "
@@ -2758,6 +2825,7 @@ def query_cloudwatch_logs(
     effective_region = region or default_aws_services_region
 
     truncated_blocks = []   # labels of 2-hour blocks that may be missing lines (v5.8.5)
+    failed_blocks = []      # (label, reason) of 2-hour blocks that failed or timed out
     
     def _run_one_block(start_time, end_time, block_label):
         """Run a single CW Logs Insights query block with retry on throttle."""
@@ -2780,24 +2848,18 @@ def query_cloudwatch_logs(
                 query_id = response.get('queryId')
                 if not query_id:
                     print(f"[!] No queryId for block {block_label}. Skipping.")
+                    failed_blocks.append((block_label, "no query ID returned"))
                     return []
     
-                # Poll until complete
-                max_wait = 120
-                waited = 0
-                result = {}
-                while True:
-                    result = client.get_query_results(queryId=query_id)
-                    if result.get('status') in ['Complete', 'Failed', 'Cancelled']:
-                        break
-                    time.sleep(1)  # nosemgrep: arbitrary-sleep
-                    waited += 1
-                    if waited >= max_wait:
-                        print(f"[!] Timed out waiting for block {block_label}")
-                        return []
+                # Poll until complete (stops the query on a timeout or an error)
+                result, poll_failure = _poll_insights_query(client, query_id, block_label)
+                if result is None:
+                    failed_blocks.append((block_label, poll_failure))
+                    return []
     
                 if result.get('status') != 'Complete':
                     print(f"[!] Skipped block {block_label} (status: {result.get('status')})")
+                    failed_blocks.append((block_label, f"query status {result.get('status')}"))
                     return []
     
                 rows, rows_complete = _collect_insights_rows(client, query_id, result, block_label)
@@ -2824,12 +2886,15 @@ def query_cloudwatch_logs(
                         retry_delay *= 2
                     else:
                         print(f"[!] Max retries hit for block {block_label}: {e}")
+                        failed_blocks.append((block_label, f"{code} after {max_block_retries} attempts"))
                         return []
                 else:
                     print(f"[!] ClientError on block {block_label}: {e}")
+                    failed_blocks.append((block_label, code))
                     return []
             except Exception as e:
                 print(f"[!] Error on block {block_label}: {e}")
+                failed_blocks.append((block_label, type(e).__name__))
                 return []
 
     
@@ -2897,7 +2962,7 @@ def query_cloudwatch_logs(
                     except Exception as ex:
                         print(f"[!] Unexpected error collecting block result: {ex}")
             
-            _report_truncated_blocks(log_group_name, truncated_blocks)
+            _report_truncated_blocks(log_group_name, truncated_blocks, failed_blocks)
             # Sort results
             header = all_results[0]
             data_rows = all_results[1:]
@@ -3004,7 +3069,7 @@ def query_cloudwatch_logs(
             except Exception as ex:
                 print(f"[!] Unexpected error collecting block result: {ex}")
 
-    _report_truncated_blocks(log_group_name, truncated_blocks)
+    _report_truncated_blocks(log_group_name, truncated_blocks, failed_blocks)
     # Optionally sort (header first)
     header = all_results[0]
     data_rows = all_results[1:]

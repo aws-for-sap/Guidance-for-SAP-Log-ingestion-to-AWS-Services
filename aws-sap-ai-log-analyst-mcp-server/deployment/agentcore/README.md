@@ -1,7 +1,7 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AI Log Analyst MCP Server v1.0.0 on Amazon Bedrock AgentCore Runtime
+# SAP AI Log Analyst MCP server v1.0.0 on Amazon Bedrock AgentCore Runtime
 
 Host the server on AgentCore Runtime with the MCP protocol. AgentCore runs the server in an isolated microVM for each session. AgentCore checks every request with inbound authorization before the request reaches the server. Use AWS Identity and Access Management (IAM) with SigV4 for Kiro, Amazon Q Developer and other clients that have AWS credentials. Use OAuth with JSON Web Tokens (JWT) for users of your identity provider, including AWS Quick through AgentCore Gateway. The server reads the data lake with the execution role of the runtime.
 
@@ -10,7 +10,7 @@ Host the server on AgentCore Runtime with the MCP protocol. AgentCore runs the s
 
 ## Architecture
 
-The AgentCore Runtime path is the lower path in the repository diagram, [architecture.png](../../architecture.png). A request flows in the following steps:
+The AgentCore Runtime path is option B in the repository diagram, [architecture.png](../../architecture.png). A request flows in the following steps:
 
 1. The MCP client sends a request over HTTPS. Kiro and Amazon Q Developer sign it with SigV4 through `mcp-proxy-for-aws`. AWS Quick sends a bearer token through AgentCore Gateway.
 2. AgentCore Runtime checks the request with its inbound authorization, IAM or JWT.
@@ -28,7 +28,7 @@ The AgentCore Runtime path is the lower path in the repository diagram, [archite
 
 You need the following:
 
-- An AI Log Analyst data lake in this account. For a data lake in another account, use option 2 (bucket policy) of [Read a data lake in another account](../../README.md#read-a-data-lake-in-another-account).
+- A data lake of the SAP AI Log Analyst in the AIOps account. For another account, use option 2 (bucket policy) of [Read a data lake in another account](../../README.md#read-a-data-lake-in-another-account).
 - Permission to create AgentCore runtimes, IAM roles and, for the container option, an Amazon ECR repository.
 - The AgentCore CLI (direct code deployment), or a way to build ARM64 container images (container option).
 - A Region where AgentCore Runtime is available.
@@ -185,7 +185,7 @@ URL-encode the ARN: `:` becomes `%3A` and `/` becomes `%2F`. Grant callers only 
 
 ## Step 5: Test
 
-Ask the client to list the workloads in the data lake. The answer shows each workload with its run count, its log time range and a default 7-day window. Amazon CloudWatch Logs for the runtime show one line for each tool call, and the startup line `AI Log Analyst MCP Server 1.0.0 ...`.
+Ask the client to list the workloads in the data lake. The answer shows each workload with its run count, its log time range and a default 7-day window. Amazon CloudWatch Logs for the runtime show one line for each tool call, and the startup line `SAP AI Log Analyst MCP server 1.0.0 ...`.
 
 ## How the server behaves on AgentCore
 

@@ -1,4 +1,4 @@
-"""AI Log Analyst MCP Server: read-only MCP access to an AI Log Analyst data lake in Amazon S3.
+"""SAP AI Log Analyst MCP server: read-only MCP access to an SAP AI Log Analyst data lake in Amazon S3.
 
 ##########################################
 # NOTICE
@@ -11,7 +11,7 @@
 # production use without your own review, testing and security assessment. Deploying it
 # can incur AWS charges for the AWS resources that it creates or uses.
 #
-# This server makes no model calls. The reports it returns were written by the AI Log Analyst
+# This server makes no model calls. The reports it returns were written by the SAP AI Log Analyst
 # sample with third-party foundation models through Amazon Bedrock. AWS does not own or control
 # these models. You are responsible for your own assessment of the models and their outputs.
 ##########################################
@@ -50,7 +50,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname
 logger = logging.getLogger(__name__)
 
 SERVER_VERSION = "1.0.0 (November 2026)"
-COMPATIBLE_WITH = "AI Log Analyst v5.8.5 data lakes (record schema 1.0)"
+COMPATIBLE_WITH = "SAP AI Log Analyst v5.8.5 data lakes (record schema 1.0)"
 
 DEFAULT_WINDOW_RULE = (
     "If the user gives no time range, use the last 7 days of data (default_window from list_workloads), "
@@ -83,7 +83,7 @@ CONTENT_NOTICE = (
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True)
 
 mcp = FastMCP("ai-log-analyst-datalake", instructions=(
-    "Read-only access to an AI Log Analyst data lake: runs that each analyze a set of CloudWatch log groups over a "
+    "Read-only access to an SAP AI Log Analyst data lake: runs that each analyze a set of CloudWatch log groups over a "
     "time range (any length; runs can overlap), with an LLM analysis report and compressed logs per run. "
     "FRESH DATA: answer from tool results in the current conversation. Earlier conversations, saved notes or memory "
     "can be stale or wrong (runs are added and replaced); call the tools again instead of reusing them. "
@@ -210,7 +210,7 @@ async def list_workloads() -> str:
 
 
 @mcp.tool(annotations=_READ_ONLY, description=(
-    "START HERE for questions about what happened in a time range. Case-insensitive regex search across every run "
+    "Best tool for questions about when something happened, how often and on which hosts, within a window. Case-insensitive regex search across every run "
     "overlapping a window. source='logs' searches the compressed logs (preserved lines, templates and summaries), "
     "source='analysis' searches the LLM analysis reports, 'both' does both. Use alternation for several terms, e.g. "
     "'restart|reboot|shutdown|failover'. Identical lines are merged across runs: each match has hours (UTC hours "
@@ -571,7 +571,7 @@ def _parse_args():
     import argparse
     import os
 
-    p = argparse.ArgumentParser(description="AI Log Analyst Data Lake MCP server")
+    p = argparse.ArgumentParser(description="SAP AI Log Analyst Data Lake MCP server")
     p.add_argument(
         "--transport",
         choices=["stdio", "streamable-http"],
@@ -624,7 +624,7 @@ if __name__ == "__main__":
     if args.host == "localhost":
         args.host = "127.0.0.1"
     # Log to stderr only: with the stdio transport, stdout carries the MCP protocol.
-    logger.info("AI Log Analyst MCP Server %s, for %s", SERVER_VERSION, COMPATIBLE_WITH)
+    logger.info("SAP AI Log Analyst MCP server %s, for %s", SERVER_VERSION, COMPATIBLE_WITH)
     if args.transport != "stdio":
         if args.host not in ("127.0.0.1", "localhost", "::1") and os.environ.get("MCP_CONTAINER_MODE") != "1":
             # Fail closed: the server has no auth layer of its own, so a non-loopback bind on a host

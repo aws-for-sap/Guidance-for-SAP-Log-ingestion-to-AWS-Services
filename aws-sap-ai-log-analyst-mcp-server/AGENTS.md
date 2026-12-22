@@ -3,7 +3,7 @@
 
 # AGENTS.md
 
-> **Purpose.** Written for an AI agent that works in a local clone of this repository. The agent changes a file, validates a change, or deploys the AI Log Analyst MCP Server to test it. For the domain knowledge and the workflow that turns a requirement into a deployment, load [`SKILLS.md`](SKILLS.md). For a human introduction, start with [`README.md`](README.md).
+> **Purpose.** Written for an AI agent that works in a local clone of this repository. The agent changes a file, validates a change, or deploys the SAP AI Log Analyst MCP server to test it. For the domain knowledge and the workflow that turns a requirement into a deployment, load [`SKILLS.md`](SKILLS.md). For a human introduction, start with [`README.md`](README.md).
 
 ## Find your way around
 
@@ -17,6 +17,8 @@ The following table shows where to find each part of the repository:
 | `core/partition.py`, `core/ledger.py`, `core/logblocks.py` | Partition paths and windows, the counting rule for overlapping runs, the parser for compressed logs | Data lake format section |
 | `core/cache.py`, `core/call_log.py`, `core/errors.py`, `core/annotators.py` | Caches, the optional tool-call log, error codes, optional content notes | File |
 | `scripts/build_index.py` | Prebuilds the local message index | One script |
+| `clients/` | The chat agent instructions for AWS Quick | One file for each client |
+| `architecture.*` | The architecture figure: PNG, SVG, draw.io source and the aws-archify scene | One file for each format |
 | `deployment/` | The EC2 CloudFormation template, the reader AWS Identity and Access Management (IAM) policy, the container and AgentCore guides | Deployment option |
 | `data-lake-contract.md` | The data lake rules that the code relies on | Numbered rules (L, S, C, A, G) |
 
@@ -42,13 +44,13 @@ A tool is a module in `tools/` and a registration in `server.py`. A deployment o
 - **Keep `INDEX_DIR` per data lake.** The folder is not keyed by bucket. A shared folder mixes the catalog of two data lakes. The index version is `v6` in `tools/hour_index.py`. Change `INDEX_VERSION` when the summary format changes.
 - **Keep the tool descriptions and `instructions` in `server.py` in step with the code.** The client model follows them. Tell the user to start a new chat after a change.
 - **Add the MIT-0 license header to every new source file**, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
-- **Use placeholder values only**: account `111122223333`, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`.
-- **Do not edit `ai-log-analyst-data-lake-structure-reference.md` here.** It is a copy of the file with the same name in the `aws-sap-ai-log-analyst` folder. Make the change in that folder, then copy the file over this one.
+- **Use placeholder values only.** Give each account its own example ID. AIOps account `111122223333`, SAP managed account `222233334444`, Ingestion account `444455556666`, SAP systems account `555566667777`, Staging account `777788889999`, MCP server account `888899990000`. Use bucket `amzn-s3-demo-bucket`, Region `us-east-1` and domain `example.internal`.
+- **Do not edit `ai-log-analyst-data-lake-structure-reference.md` here.** It is a copy of the file with the same name in the [`aws-sap-ai-log-analyst` folder](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst) of the guidance repository. Make the change in that folder, then copy the file over this one.
 - **Treat file paths as a public interface.** `README.md` and the deployment guides link to files by path, including the template and the files in `clients/`. Call out a rename or a move in the pull request.
 
 ## Validate a change
 
-The repository has no unit tests, no test folder and no CI configuration. The real gate is a check against a data lake. In your hand-back, say which checks ran and which did not. If a tool is not installed, say so. Do not report the check as passed.
+The repository has no unit tests and no test folder, and the published tree has no CI configuration. The real gate is a check against a data lake. In your hand-back, say which checks ran and which did not. If a tool is not installed, say so. Do not report the check as passed.
 
 | You changed | Run | Needs credentials |
 |-------------|-----|-------------------|

@@ -71,7 +71,7 @@ bedrock_model_id: "us.anthropic.claude-sonnet-4-6"
 # IMPORTANT: Protect your YAML config files with appropriate file system permissions.
 #            These settings control which AWS accounts this tool accesses.
 # WARNING: Setting these here applies the role/region to EVERY workload that uses this defaults file.
-#default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::111122223333:role/CrossAccountCWLogsReader"
+#default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"
 #default_assume_role_region_on_all_cw_log_groups: "eu-west-1"
 
 #-------------------------------
@@ -236,7 +236,7 @@ bedrock_parallel_calls: 5
 # How it works:
     # Uses algorithmic pattern detection (drain3) and AI classification (Claude Sonnet via Amazon Bedrock) to compress raw logs by 75-95% while preserving all errors, anomalies, and operationally significant events. It processes any text-based log format from any system — SAP, Linux, Kubernetes, databases, etc. — with zero prior configuration. The compressed output is a structured, analysis-ready document designed to feed directly into downstream AI analysis or incident response workflows.
     
-    # Other benefits:  This solution may also:
+    # Other benefits:  This program may also:
     #   - Increase analysis accuracy by giving the analysis LLM pre-structured log data with statistical analysis of patterns and pre-classified templated log lines.
     #   - Prevent guardrail triggering by reducing the repetition of phrases like 'process killed' or 'user login failed' that may trigger violence or misconduct filters (since we template each log line type and only list it once with stats).
 # 
@@ -263,7 +263,7 @@ use_customer_llm_api_flag: "N"
 
 # customer_llm_api_url: Full URL of the customer GenAI gateway endpoint.
 #                       Only used when use_customer_llm_api_flag is Y.
-#                       EXAMPLE: https://my-company-llm-gateway.example.com/invoke
+#                       EXAMPLE: https://llm-gateway.example.internal/invoke
 customer_llm_api_url: ""
 
 # use_customer_llm_api_key_flag: Set to Y if the customer gateway requires an API key.
@@ -364,7 +364,7 @@ prompt_template_location: "./"
 # Use case: central team owns defaults in one location, workload teams own their YAMLs elsewhere
 # Can be a local path or S3 URI
 #   customer_defaults_location:
-#     path: "s3://central-team-bucket/ai-log-analyst/defaults/"
+#     path: "s3://amzn-s3-demo-bucket/ai-log-analyst/defaults/"
 #     region: "us-east-1"
 customer_defaults_location: "./"
 

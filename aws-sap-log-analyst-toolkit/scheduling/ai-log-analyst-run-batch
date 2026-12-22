@@ -2,7 +2,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: MIT-0
 # ai-log-analyst-run-batch
-# Runs the AI Log Analyst for several workload configs, one after another, under one lock.
+# Runs the SAP AI Log Analyst for several workload configs, one after another, under one lock.
 #
 # Usage: ai-log-analyst-run-batch [--days N] [--list FILE] [config.yaml | s3://bucket/key.yaml ...]
 #

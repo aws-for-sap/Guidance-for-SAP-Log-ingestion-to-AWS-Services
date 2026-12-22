@@ -1,7 +1,7 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP LogServ Log Forwarder skill
+# SAP LogServ Log Forwarder skill
 
 > **Purpose.** Written for an **AI agent**. If you are reading it yourself, start with [`README.md`](README.md). Load this file to reason about the SAP LogServ forwarder. It covers what the forwarder is, when it fits, and how to turn a requirement into a correct, validated deployment.
 >
@@ -9,7 +9,7 @@
 >
 > **If you cannot read a source,** say so in the hand-back and name what you were unable to check. Never build a command or a parameter from memory.
 >
-> **Version.** Dated 2026-11-25.
+> **Version.** Dated 2026-12-21.
 
 ## How to use this skill
 
@@ -36,7 +36,9 @@ Five rules always apply:
 
 The forwarder is one AWS Lambda function. It reads Amazon S3 event notifications from a cross-account Amazon Simple Queue Service (Amazon SQS) queue that SAP owns. Each notification names a LogServ file in the SAP Customer Landing Zone bucket.
 
-The function checks the key, applies the category filters, decompresses `.json.gz` files and writes plain `.json` objects to a destination bucket in the customer account. See the architecture and design sections of [`README.md`](README.md).
+The function checks the key, applies the category filters, decompresses `.json.gz` files and writes plain `.json` objects to a destination bucket in the Staging account. See the architecture and design sections of [`README.md`](README.md).
+
+The next component is the [CloudWatch Ingestion connector](../aws-sap-logserv-cloudwatch-ingestion/README.md) in the Ingestion account. It reads the destination bucket through a reader role in the Staging account. Set `SourceBucketName` to the destination bucket name (stack output `DestBucketNameOutput`, or your existing bucket), `SourceRegion` to the Region and `SourcePrefix` to `logserv`.
 
 The stack also creates an AWS Identity and Access Management (IAM) execution role, a dead-letter queue and three alarms. It can create the destination bucket with versioning, SSE-S3 encryption and a lifecycle rule.
 
@@ -47,7 +49,8 @@ Each item gives the constraint, the symptom and the fix.
 - **Two-step first deployment.** CloudFormation checks cross-account queue access before it creates the role. A single run on a new stack is rejected. The fix is run 1 with `EnableSQSTrigger=false CreateDestBucket=false`, then run 2 with both `true`.
 - **Stopping after run 1.** The stack is healthy and forwards nothing, because no event source mapping exists. The fix is run 2.
 - **Queue Region.** The template builds the queue ARN from the deployment Region, `SourceAwsAccountId` and `SourceSqsQueueName`. A queue in another Region cannot be reached.
-- **`DestPrefix` and `logserv/` keys.** The code does not add `DestPrefix` to keys that already start with `logserv/`. The bucket policy limits `AllowedPrincipalArns` reads to `DestPrefix`. Keep the default `logserv/` unless the user needs a different layout and accepts a template change.
+- **`DestPrefix` and key families.** The code adds `DestPrefix` to `logserv/`, `AWSLogs/` and `fwaas/` keys unless the key already starts with it. The connector `SourcePrefix` equals `DestPrefix` without the trailing slash.
+- **`Decompress=false`.** The forwarder then stores `.json.gz` objects, and the CloudWatch Ingestion connector reads them as gzip files. The function logs a warning at start when the value is `false`.
 - **Existing destination bucket.** With `CreateDestBucket=false` the stack creates no bucket policy. `AllowedPrincipalArns` and `AccessLogBucketName` have no effect.
 - **Source allowlist.** `SourceBucketName` pins the source. A mismatch rejects the event with a warning. A blank value turns pinning off.
 - **Filters.** `IncludeCategories` drops every category that is not listed. `ExcludeSubcategories` drops a subcategory in any category. `AWSLogs/` and `fwaas/` keys ignore both and follow `ForwardAWSLogs` and `ForwardFwaasLogs`.
@@ -59,7 +62,7 @@ Each item gives the constraint, the symptom and the fix.
 
 ## When to use it
 
-The forwarder fits a RISE with SAP landscape where LogServ is enabled. SAP must have granted the customer account access to the CLZ bucket and queue. It suits teams that want filtered, decompressed logs in their own bucket for tools such as Amazon Athena or Amazon OpenSearch Service.
+The forwarder fits a RISE with SAP landscape where LogServ is enabled. SAP must have granted the Staging account access to the SAP LogServ Amazon S3 bucket and Amazon SQS queue. It suits teams that want filtered, decompressed logs in their own bucket. The CloudWatch Ingestion connector, Amazon Athena and Amazon OpenSearch Service can read those logs.
 
 It does not fit in these cases:
 
@@ -74,7 +77,7 @@ Ask in the customer's words. Translate to parameters yourself. Each tier has a d
 **Required.** The result is wrong on a guess. Ask, offer options, and proceed without an answer only if the user says so. Mark the part 🔴.
 
 - Ask whether this is the first deployment of this stack in this account and Region. The answer decides the two-step path.
-- Ask for the source bucket name, the queue name and the SAP account ID that SAP gave the user (`SourceBucketName`, `SourceSqsQueueName`, `SourceAwsAccountId`).
+- Ask for the names of the SAP LogServ Amazon S3 bucket and Amazon SQS queue. Ask for the SAP managed account ID. SAP gave these values to the user (`SourceBucketName`, `SourceSqsQueueName`, `SourceAwsAccountId`).
 - Ask which bucket receives the logs and whether it exists already (`DestBucketName`, `CreateDestBucket`).
 - Ask whether the deployment Region is the Region of the SAP queue.
 
@@ -82,7 +85,7 @@ Ask in the customer's words. Translate to parameters yourself. Each tier has a d
 
 - Log categories to forward (`IncludeCategories`, `ExcludeSubcategories`). Default: all.
 - Need for VPC Flow Logs, load balancer, WAF and firewall logs (`ForwardAWSLogs`, `ForwardFwaasLogs`). Default: both `true`.
-- Roles in other accounts that read the destination bucket (`AllowedPrincipalArns`). Default: none.
+- Roles in other accounts that read the destination bucket (`AllowedPrincipalArns`). The reader role of the CloudWatch Ingestion connector is in the Staging account and needs no entry. Default: none.
 - Destination of alarm notifications (`AlarmNotificationTopicArn`). Default: no notification.
 - Log retention (`RetentionDays`). Default: 365.
 - Name suffix for more than one stack (`Environment`). Default: blank.
@@ -116,7 +119,7 @@ Read the page in the second column before you write the part in the third column
 | Step | Read first | Produces | Depends on |
 |------|------------|----------|------------|
 | 1 | Prerequisites in `README.md` | Confirmation that SAP granted access | None |
-| 2 | `Parameters` in `template.yaml` | The five required values | Step 1 |
+| 2 | `Parameters` in `template.yaml` | The four required values | Step 1 |
 | 3 | "Filter the logs" in `README.md` | `IncludeCategories`, `ExcludeSubcategories`, the two forward switches | Step 2 |
 | 4 | Parameters table in `README.md` | Optional values | Step 2 |
 | 5 | Deployment in `README.md` | The run 1 and run 2 commands, or the update command | Steps 2 to 4 |
@@ -125,7 +128,7 @@ Read the page in the second column before you write the part in the third column
 
 **Accepted by CloudFormation.**
 
-- [ ] The five required values are set and none is blank.
+- [ ] The four required values are set and none is blank.
 - [ ] The bucket name is unique, or `CreateDestBucket=false` names an existing bucket.
 - [ ] Each `AllowedPrincipalArns` entry is a role or user ARN, not an account root.
 - [ ] The stack name and `Environment` do not collide with another stack in the account and Region.
@@ -134,7 +137,7 @@ Read the page in the second column before you write the part in the third column
 **Does what the user meant.**
 
 - [ ] Run 2 happened, so the event source mapping exists.
-- [ ] `DestPrefix` is `logserv/`, or the user accepted the effect on `logserv/` keys.
+- [ ] `DestPrefix` is `logserv/`, or the user sets the connector `SourcePrefix` to the same value without the trailing slash.
 - [ ] The category names are lowercase and match the README category tables.
 - [ ] SAP publishes the `fwaas/` prefix, if the user wants firewall logs.
 - [ ] A bucket that exists already has its own policy for cross-account readers.
@@ -203,9 +206,9 @@ If the sample cannot do what the user asks, say so and name what can.
 
 **Translate.** `IncludeCategories=hana,linux`. The analytics role goes into `AllowedPrincipalArns`. The bucket is new, so `CreateDestBucket=true`.
 
-**Intake.** The user gives the bucket name, the queue name and the SAP account ID (🔴 answered). The Region is `us-east-1` and matches the queue. No alarm topic (🟡 default). Everything else uses defaults (🟢).
+**Intake.** The user gives the bucket name, the queue name and the SAP managed account ID (🔴 answered). The Region is `us-east-1` and matches the queue. No alarm topic (🟡 default). Everything else uses defaults (🟢).
 
-**Assemble.** Step 2 sets the five required values. Step 3 sets the category filter. Step 5 gives the two-step commands, because the stack is new.
+**Assemble.** Step 2 sets the four required values. Step 3 sets the category filter. Step 5 gives the two-step commands, because the stack is new.
 
 **Constraint check.** `DestPrefix` stays `logserv/`, so the read scope covers the logs. The AWS infrastructure and firewall switches stay `true`, and the user confirms SAP publishes `fwaas/`.
 
@@ -221,8 +224,8 @@ The following table lists the key facts:
 | Function timeout and memory | 300 seconds, 512 MB |
 | Default `DestPrefix` | `logserv/` |
 | Key patterns accepted | `logserv/<category>/<subcategory>/...`, `AWSLogs/<12-digit account>/...`, `fwaas/<subcategory>/...` |
-| Destination key | `.gz` removed when `Decompress=true`. `fwaas/` and `AWSLogs/` keys gain the prefix `logserv/` |
-| Default `MaxFileSizeMB`, decompressed limit | 50, ten times `MaxFileSizeMB` |
+| Destination key | `.gz` removed when `Decompress=true`. All keys gain the value of `DestPrefix` (default `logserv/`) unless they already start with it |
+| Default `MaxFileSizeMB`, decompressed limit | 50, the smaller of ten times `MaxFileSizeMB` and 150 |
 | Default batch size, window | 10 messages, 5 seconds |
 | Default reserved concurrency | 50 |
 | Dead-letter queue retention | 1209600 seconds (14 days) |
@@ -249,3 +252,4 @@ The following table lists the changes to this file:
 | Date | Change |
 |------|--------|
 | 2026-11-25 | First draft. |
+| 2026-12-21 | Aligned names, connector hand-off values and key-prefix behavior with the other components. |

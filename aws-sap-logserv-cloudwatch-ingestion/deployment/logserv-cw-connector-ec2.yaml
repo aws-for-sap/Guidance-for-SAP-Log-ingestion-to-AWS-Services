@@ -3,8 +3,8 @@
 
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  logserv-cw-connector on Amazon EC2. Reads SAP LogServ log files from Amazon S3 and writes them to
-  Amazon CloudWatch Logs. Creates a new VPC (private subnet, NAT gateway, S3 gateway endpoint), an
+  CloudWatch Ingestion connector on Amazon EC2. Reads SAP LogServ log files from the Destination bucket
+  in Amazon S3 and writes them to Amazon CloudWatch Logs. Creates a new VPC (private subnet, NAT gateway, S3 gateway endpoint), an
   Amazon Linux 2023 instance (Session Manager access only, IMDSv2), an S3 workspace bucket, and a
   least-privilege instance role.
 
@@ -54,7 +54,7 @@ Parameters:
     Type: String
     Default: ""
     Description: >-
-      AZ for both subnets, e.g. us-east-1a. Leave blank to use the region's first AZ.
+      AZ for both subnets, for example us-east-1a. Leave blank to use the region's first AZ.
       Check that the AZ offers your InstanceType.
   VpcCidr:
     Type: String
@@ -86,7 +86,7 @@ Parameters:
     AllowedPattern: '^[a-z][a-z0-9-]*\.[a-z0-9]+$'
     Description: >-
       Any EC2 instance type. The default m8i.large is x86_64. For a Graviton (Arm) type,
-      e.g. t4g.large or m8g.large, ALSO change LatestAmiId to the arm64 path.
+      for example t4g.large or m8g.large, ALSO change LatestAmiId to the arm64 path.
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
@@ -109,8 +109,8 @@ Parameters:
     Type: String
     AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
     Description: >-
-      Existing S3 bucket that holds the LogServ log files. For a bucket in another account,
-      also see CrossAccountRoleArns.
+      Existing S3 bucket that holds the LogServ log files. Normally the Destination bucket in the
+      Staging account. For a bucket in another account, also see CrossAccountRoleArns.
   SourcePrefix:
     Type: String
     Default: logserv
@@ -132,7 +132,7 @@ Parameters:
     AllowedPattern: '^$|^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
     Description: >-
       Leave blank to CREATE the workspace bucket <account-id>-logserv-cw-connector-workspace.
-      Set to an existing bucket name (e.g. one retained from a deleted stack) to REUSE it:
+      Set to an existing bucket name (for example one retained from a deleted stack) to REUSE it:
       the stack then does not create, tag, add a policy to, or delete that bucket.
       Keep the same WorkspacePrefix to pick up the old cursors and run logs.
   WorkspacePrefix:
@@ -179,7 +179,7 @@ Parameters:
     AllowedPattern: '^$|^arn:aws[a-z-]*:iam::\d{12}:role/[A-Za-z0-9+=,.@_/-]+$'
     Description: >-
       Optional. Comma-separated IAM role ARNs in other accounts that the instance role may assume,
-      e.g. arn:aws:iam::111122223333:role/logserv-s3-reader. Leave blank for a single-account setup.
+      for example arn:aws:iam::777788889999:role/logserv-s3-reader. Leave blank for a single-account setup.
 
 Conditions:
   UseFirstAz: !Equals [!Ref AvailabilityZone, ""]

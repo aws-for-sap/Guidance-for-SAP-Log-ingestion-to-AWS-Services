@@ -1,7 +1,7 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP AI Log Analyst MCP Server
+# SAP AI Log Analyst MCP server
 
 > **Important:** This sample code is a non-production reference implementation. It is for demonstration and evaluation. It is not intended for production use without your own review, testing and security assessment. Before you use it with production workloads, review the AWS Identity and Access Management (IAM) policies and the network controls. Also review the client access, and the MCP clients and models that receive the data. See [Notices](#notices).
 
@@ -42,9 +42,9 @@ The README has the following sections:
 
 ## Overview
 
-The AWS SAP AI Log Analyst MCP Server lets an AI assistant answer questions about log issues. AWS SAP AI Log Analyst analyzes your logs and records the issues it finds. The server gives the assistant read-only access to those issues.
+The SAP AI Log Analyst MCP server lets an AI assistant answer questions about log issues. The SAP AI Log Analyst analyzes your logs and records the issues it finds. The server gives the assistant read-only access to those issues.
 
-AI Log Analyst is a separate AWS sample. It analyzes Amazon CloudWatch Logs with a model in Amazon Bedrock. It writes an analysis report and compressed logs for each run to an Amazon Simple Storage Service (Amazon S3) data lake. This server gives a Model Context Protocol (MCP) client read-only access to that data lake. Supported clients include Kiro, Amazon Q Developer, AWS Quick, Claude Desktop and any other MCP client.
+This folder is a component of the Guidance for SAP Log ingestion to AWS Services repository (the Guidance repository). The SAP AI Log Analyst is the component in the `aws-sap-ai-log-analyst` folder of the Guidance repository. It analyzes Amazon CloudWatch Logs with a model in Amazon Bedrock. It writes an analysis report and compressed logs for each run to an Amazon Simple Storage Service (Amazon S3) data lake. This server gives a Model Context Protocol (MCP) client read-only access to that data lake. Supported clients include Kiro, Amazon Q Developer, AWS Quick, Claude Desktop and any other MCP client.
 
 You can ask the assistant for work such as the following:
 
@@ -52,7 +52,7 @@ You can ask the assistant for work such as the following:
 - "Walk me through the restart on PRD on November 4."
 - "Show the new errors on PRD after the patch at 02:00 UTC on November 4."
 
-The server answers from every relevant run. It was built for SAP landscapes, and it works with any data lake that AI Log Analyst v5.8.5 writes (record schema `1.0`). The server version is 1.0.0.
+The server answers from every relevant run. It was built for SAP landscapes, and it works with any data lake that SAP AI Log Analyst v5.8.5 writes (record schema `1.0`). The server version is 1.0.0.
 
 The server has the following features:
 
@@ -66,28 +66,34 @@ The server has the following features:
 
 The server has the following limits:
 
-- **Read only, with no new analysis.** The server never writes to Amazon S3. It does not query CloudWatch Logs and does not call Amazon Bedrock. It reads only what AI Log Analyst wrote.
+- **Read only, with no new analysis.** The server never writes to Amazon S3. It does not query CloudWatch Logs and does not call Amazon Bedrock. It reads only what SAP AI Log Analyst wrote.
 - **AI-written source.** A large language model (LLM) wrote the reports. Counts from reports are numbers of reports that mention an issue, and not log events.
 - **UTC only.** All days and times are in Coordinated Universal Time (UTC).
 - **Default window.** With no time range in the question, the assistant uses the last 7 days of data. It says so and offers to look further back.
 - **No authentication of its own.** Each deployment option limits who can reach the server.
 
-The data that the server returns was written by AI Log Analyst with third-party models through Amazon Bedrock. The answers that your assistant builds from it are AI-generated. Read the notice at the top of `server.py`, and verify findings before you act on production systems.
+The data that the server returns was written by SAP AI Log Analyst with third-party models through Amazon Bedrock. The answers that your assistant builds from it are AI-generated. Read the notice at the top of `server.py`, and verify findings before you act on production systems.
 
 ## Architecture
 
-The following diagram shows the server on Amazon Elastic Compute Cloud (Amazon EC2) and the optional Amazon Bedrock AgentCore Runtime path.
+The following figure shows two ways to deploy the SAP AI Log Analyst MCP server. The server runs on Amazon Elastic Compute Cloud (Amazon EC2) or on Amazon Bedrock AgentCore Runtime. Both options read the S3 data lake in the AIOps account.
 
-Figure 1: SAP AI Log Analyst MCP server architecture
+Figure 1: SAP AI Log Analyst MCP server deployment options
 
-![Architecture diagram of the AI Log Analyst MCP Server on Amazon EC2 and AgentCore Runtime reading an Amazon S3 data lake](architecture.png)
+![Architecture diagram of the SAP AI Log Analyst MCP server on Amazon EC2 or AgentCore Runtime reading an S3 data lake](architecture.png)
 
-The MCP client on a user workstation reaches the server in one of two ways. On Amazon EC2, the client opens an AWS Systems Manager Session Manager port forwarding session to port `3077` on the instance loopback interface. The instance runs in a private subnet of its own Amazon Virtual Private Cloud (Amazon VPC), in one Availability Zone, with no inbound rules. On AgentCore Runtime, the client calls the runtime over HTTPS with AWS Signature Version 4 (SigV4) or a JSON Web Token (JWT). Both paths read the data lake with list and get calls only. The SAP AI Log Analyst in the figure is a separate sample and is not part of this repository. In the figure, it runs on Amazon EC2. It reads the logs that the SAP systems write to Amazon CloudWatch Logs. It sends the logs to a model in Amazon Bedrock for analysis. It then writes the results to the data lake. The editable source of the diagram is [`architecture.drawio`](architecture.drawio). The diagram does not show the S3 gateway endpoint, the NAT gateway, the IAM roles, or the workstation and container options.
+The MCP client or AIOps agent is on the left. The AIOps Region holds the AIOps account. In the AIOps account, the SAP AI Log Analyst writes its results to the S3 data lake. The MCP server reads the S3 data lake with list and get calls only.
+
+In option A, the MCP server runs on Amazon EC2. The instance runs in a private subnet of the MCP server Amazon Virtual Private Cloud (Amazon VPC), in one Availability Zone. The instance has no inbound rules. A NAT gateway in the public subnet gives the instance outbound HTTPS access. The client opens an AWS Systems Manager Session Manager port forwarding session to port `3077` on the loopback interface of the instance. The instance reads the S3 data lake through an S3 gateway endpoint.
+
+In option B, Amazon Bedrock AgentCore Runtime hosts the MCP server. The client calls the runtime over HTTPS. AgentCore Runtime checks each request with inbound authorization. This is IAM with AWS Signature Version 4 (SigV4) or a JSON Web Token (JWT). The runtime reads the S3 data lake with its execution role.
+
+The MCP client is Kiro, Amazon Q Developer, AWS Quick or Claude Desktop, or an AIOps agent. AWS Quick runs in the browser and reaches the MCP server only on AgentCore Runtime. The SAP AI Log Analyst is the component in the `aws-sap-ai-log-analyst` folder of the Guidance repository. In the figure, it runs on Amazon EC2. The editable source of the diagram is [`architecture.drawio`](architecture.drawio). The figure does not show the interface endpoints, the IAM roles, a data lake in another account, or the workstation and container options.
 
 The data flows in the following steps:
 
-1. The SAP systems write their logs to CloudWatch Logs.
-2. AI Log Analyst reads the log groups, analyzes them with a model in Amazon Bedrock, and writes reports and compressed logs to the data lake.
+1. The logs of the SAP systems reach Amazon CloudWatch Logs in the Ingestion account. The CloudWatch Ingestion connector or the SAP AI Log Analyst toolkit sends them.
+2. SAP AI Log Analyst reads the log groups and analyzes them with a model in Amazon Bedrock. It writes reports and compressed logs to the data lake.
 3. The MCP client sends a tool call, for example `get_issues` for two systems and a 7-day window.
 4. The server resolves the workload names and finds every run whose log time range overlaps the window.
 5. The server reads the reports or compressed logs from Amazon S3, newest first, within a fixed read budget. Every read checks the object ETag.
@@ -120,6 +126,8 @@ tools/                            # one module per tool, plus shared catalog, wi
 scripts/build_index.py            # optional: prebuild the local message index
 requirements.txt                  # pinned Python dependencies
 .env.example                      # settings template
+LICENSE                           # MIT-0 license text
+.gitignore  .gitattributes        # Git ignore and line-ending rules
 AGENTS.md                         # rules for an AI agent that works in this repository
 SKILLS.md                         # skill file for an AI agent: what the server is and how to deploy it
 architecture.png                  # architecture diagram
@@ -135,21 +143,21 @@ deployment/
   container/README.md                     # container requirements
   agentcore/README.md                     # AgentCore Runtime deployment
 clients/
-  aws-quick-agent-instructions.md
+  aws-quick-agent-instructions.md         # instructions for an AWS Quick chat agent
 ```
 
 ## Prerequisites
 
 Before you deploy, you need the following:
 
-- **An AI Log Analyst data lake.** AI Log Analyst v5.8.5 runs with `data_lake_output_analysis_text: "Y"`. For detailed log searches, it also needs `data_lake_output_compressed_logs: "Y"`. You need the bucket, prefix and Region from its `data_lake_location` setting.
+- **An SAP AI Log Analyst data lake.** SAP AI Log Analyst v5.8.5 runs with `data_lake_output_analysis_text: "Y"`. For detailed log searches, it also needs `data_lake_output_compressed_logs: "Y"`. You need the bucket, prefix and Region from its `data_lake_location` setting.
 - **Python 3.10 or later** on the workstation or in the container image.
 - **The AWS Command Line Interface (AWS CLI) version 2.**
-- **Permission to create one IAM role** in the data lake account, or someone who can create it for you.
-- **For Amazon EC2:** AWS CloudShell or a shell with the AWS CLI in the target account and Region. You need permission to create an Amazon VPC, an EC2 instance, IAM roles, VPC endpoints and a CloudWatch Logs log group. You also need an S3 bucket for the server package, and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) on each workstation.
+- **Permission to create one IAM role** in the AIOps account, or someone who can create it for you.
+- **For Amazon EC2:** AWS CloudShell or a shell with the AWS CLI in the AIOps account and Region. You need permission to create an Amazon VPC, an EC2 instance, IAM roles, VPC endpoints and a CloudWatch Logs log group. You also need an S3 bucket for the server package, and the [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) on each workstation.
 - **For AgentCore Runtime:** the AgentCore CLI or an ARM64 container build, and a Region where AgentCore Runtime is available.
 - **An MCP client** that your organization approves for the log data.
-- **Data lake bucket settings.** Set them as described in [Data lake bucket settings](#data-lake-bucket-settings). Only the AI Log Analyst role writes to the prefix, versioning is on, and TLS is required.
+- **Data lake bucket settings.** Set them as described in [Data lake bucket settings](#data-lake-bucket-settings). Only the SAP AI Log Analyst role writes to the prefix, versioning is on, and TLS is required.
 
 ## Deployment
 
@@ -192,7 +200,7 @@ python3 -m venv .venv
 
 #### Step 2: Create the read-only role
 
-Run the following commands from the server folder, with credentials for the data lake account. Set your values first:
+Run the following commands from the server folder, with credentials for the AIOps account. Set your values first:
 
 ```bash
 BUCKET=amzn-s3-demo-bucket          # data lake bucket
@@ -211,7 +219,7 @@ cat > /tmp/trust.json <<EOF
   "Statement": [ { "Effect": "Allow", "Principal": { "AWS": "$ME" }, "Action": "sts:AssumeRole" } ] }
 EOF
 aws iam create-role --role-name ai-log-analyst-mcp-reader --assume-role-policy-document file:///tmp/trust.json \
-  --description "AI Log Analyst MCP Server: read-only data lake access"
+  --description "SAP AI Log Analyst MCP server: read-only data lake access"
 ```
 
 The policy file uses the sample bucket `amzn-s3-demo-bucket` and the prefix `ai-log-analyst/`. Run the following commands to replace them with your values and attach the policy:
@@ -322,12 +330,12 @@ The stack creates the following resources:
 
 #### Step 1: Build the server package in CloudShell
 
-Upload a `.zip` file of this repository to CloudShell with **Actions**, **Upload file**. Then run the following commands to unpack it and find the server folder:
+Clone the Guidance repository in CloudShell and link the MCP server folder to a fixed name. Then check that the files are there:
 
 ```bash
-mkdir -p ~/ai-log-analyst-mcp && cd ~/ai-log-analyst-mcp
-unzip -q ~/<repository-zip-name>.zip
-cd "$(dirname "$(find . -maxdepth 3 -name server.py | head -1)")"
+git clone https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services.git ~/guidance
+ln -sfn ~/guidance/aws-sap-ai-log-analyst-mcp-server ~/ai-log-analyst-mcp
+cd ~/ai-log-analyst-mcp
 ls server.py requirements.txt deployment/ai-log-analyst-mcp-ec2.yaml
 ```
 
@@ -363,7 +371,7 @@ aws s3api put-object --bucket "$ART_BUCKET" --key "$ART_KEY" --body ~/ai-log-ana
 ART_SHA=$(sha256sum ~/ai-log-analyst-mcp.tar.gz | cut -d' ' -f1)
 ```
 
-The bucket name is predictable, so the check and the upload verify that the bucket belongs to your account. The upload uses `aws s3api put-object`, because `aws s3 cp` does not accept `--expected-bucket-owner`. The instance role reads the package only from a bucket in the account of the stack.
+The bucket name is predictable, so the check and the upload verify that the bucket belongs to the AIOps account. The upload uses `aws s3api put-object`, because `aws s3 cp` does not accept `--expected-bucket-owner`. The instance role reads the package only from a bucket in the account that runs the stack.
 
 The stack uses the first Availability Zone of the Region by default. Run the following commands to check that this zone offers `t3.large` and the interface endpoints:
 
@@ -434,7 +442,7 @@ sudo /usr/local/sbin/ai-log-analyst-mcp-install-app <artifact-bucket> packages/a
 
 #### Step 5: Connect from your workstation
 
-Run the following command on your workstation, with credentials for the same account. It is the stack output `PortForwardCommand`.
+Run the following command on your workstation, with credentials for the AIOps account. It is the stack output `PortForwardCommand`.
 
 ```bash
 aws ssm start-session --target <instance-id> --region us-east-1 \
@@ -459,14 +467,14 @@ The following component guides sit next to their deployment files:
 
 ### Read a data lake in another account
 
-Use these steps when the data lake is in a different AWS account from the server. The following table names the two accounts:
+Use these steps when the S3 data lake is in a different AWS account from the MCP server. In the recommended pattern, the MCP server and the S3 data lake are both in the AIOps account, and you do not need this section. In this section, the MCP server account is the account that runs the MCP server. The following table names the two accounts:
 
 | Account | Holds |
 |---|---|
-| Server account (`111122223333`) | The server: your workstation credentials, the EC2 stack or the AgentCore runtime |
-| Data lake account (`444455556666`) | The S3 bucket that AI Log Analyst writes the data lake to |
+| MCP server account (`888899990000`) | The MCP server: your workstation credentials, the EC2 stack or the AgentCore runtime |
+| AIOps account (`111122223333`) | The S3 bucket that the SAP AI Log Analyst writes the data lake to |
 
-The server only reads the data lake account. You need the ARN of the server identity in the server account:
+The MCP server only reads the data lake in the AIOps account. You need the ARN of the server identity in the MCP server account:
 
 - **Amazon EC2:** the stack output `InstanceRoleArn`. Deploy the stack first, without `DataLakeReaderRoleArn`.
 - **AgentCore Runtime:** the ARN of the runtime execution role.
@@ -476,25 +484,25 @@ Choose one of the following options:
 
 | | Option 1: reader role (recommended) | Option 2: bucket policy |
 |---|---|---|
-| How | The server assumes a read-only role in the data lake account | The bucket policy allows the server identity to read |
+| How | The server assumes a read-only role in the AIOps account | The bucket policy allows the server identity to read |
 | Works for | Workstation, Amazon EC2 | Workstation, Amazon EC2, AgentCore Runtime |
-| Needs in the server account | `sts:AssumeRole` on the reader role | The read-only policy on the server role |
+| Needs in the MCP server account | `sts:AssumeRole` on the reader role | The read-only policy on the server role |
 | Watch for | Nothing extra | Objects that another account wrote need **Bucket owner enforced** object ownership. SSE-KMS keys need a key policy grant |
 
-#### Option 1: Reader role in the data lake account
+#### Option 1: Reader role in the AIOps account
 
-Run the following commands in CloudShell in the data lake account to create the reader role:
+Run the following commands in CloudShell in the AIOps account to create the reader role:
 
 ```bash
 BUCKET=amzn-s3-demo-bucket
 PREFIX=ai-log-analyst/
-SERVER_ROLE_ARN=arn:aws:iam::111122223333:role/<server-role>   # EC2: InstanceRoleArn. Workstation: your role
+SERVER_ROLE_ARN=arn:aws:iam::888899990000:role/<server-role>   # EC2: InstanceRoleArn. Workstation: your role
 cat > /tmp/trust.json <<EOF
 { "Version": "2012-10-17",
   "Statement": [ { "Effect": "Allow", "Principal": { "AWS": "$SERVER_ROLE_ARN" }, "Action": "sts:AssumeRole" } ] }
 EOF
 aws iam create-role --role-name ai-log-analyst-mcp-datalake-reader --assume-role-policy-document file:///tmp/trust.json \
-  --description "AI Log Analyst MCP Server: read-only data lake access from another account"
+  --description "SAP AI Log Analyst MCP server: read-only data lake access from another account"
 ```
 
 Upload `deployment/ai-log-analyst-mcp-reader-policy.json` to CloudShell. Then run the following commands to attach it with your bucket and prefix:
@@ -507,16 +515,16 @@ aws iam put-role-policy --role-name ai-log-analyst-mcp-datalake-reader --policy-
 aws iam get-role --role-name ai-log-analyst-mcp-datalake-reader --query Role.Arn --output text
 ```
 
-Keep the trust policy limited to the one server role. Never trust the whole server account (`arn:aws:iam::<account>:root`). If you must, add an `aws:PrincipalArn` condition for the server role. Keep the maximum session duration at one hour (the default), and turn on S3 data events in the data lake account.
+Keep the trust policy limited to the one server role. Never trust the whole MCP server account (`arn:aws:iam::<account>:root`). If you must, add an `aws:PrincipalArn` condition for the server role. Keep the maximum session duration at one hour (the default), and turn on S3 data events in the AIOps account.
 
 For SSE-KMS, add `kms:Decrypt` on the key to the role policy. Use the scoped statement from [Deploy on your workstation](#step-2-create-the-read-only-role). The key policy must allow the account to use IAM policies for the key. The default key policy allows it.
 
-On Amazon EC2, run the following command in the server account to update the stack with the reader role. The instance role then gets `sts:AssumeRole` on it.
+On Amazon EC2, run the following command in the MCP server account to update the stack with the reader role. The instance role then gets `sts:AssumeRole` on it.
 
 ```bash
 aws cloudformation deploy --stack-name ai-log-analyst-mcp --template-file deployment/ai-log-analyst-mcp-ec2.yaml \
   --capabilities CAPABILITY_IAM --parameter-overrides \
-  DataLakeReaderRoleArn=arn:aws:iam::444455556666:role/ai-log-analyst-mcp-datalake-reader \
+  DataLakeReaderRoleArn=arn:aws:iam::111122223333:role/ai-log-analyst-mcp-datalake-reader \
   DataLakeBucket=<bucket> DataLakePrefix=<prefix> DataLakeRegion=<region> \
   AppArtifactBucket=<artifact-bucket> AppArtifactKey=<artifact-key> AppArtifactSha256=<sha256>
 ```
@@ -526,7 +534,7 @@ A stack update does not rewrite the files on a running instance. For a new stack
 ```bash
 sudo tee /opt/ai-log-analyst-mcp/aws-config >/dev/null <<'EOF'
 [profile datalake-reader]
-role_arn = arn:aws:iam::444455556666:role/ai-log-analyst-mcp-datalake-reader
+role_arn = arn:aws:iam::111122223333:role/ai-log-analyst-mcp-datalake-reader
 credential_source = Ec2InstanceMetadata
 region = us-east-1
 EOF
@@ -540,12 +548,12 @@ On a workstation, make the profile assume the reader role directly, as in the fo
 
 ```ini
 [profile ai-log-analyst-mcp-reader]
-role_arn = arn:aws:iam::444455556666:role/ai-log-analyst-mcp-datalake-reader
+role_arn = arn:aws:iam::111122223333:role/ai-log-analyst-mcp-datalake-reader
 source_profile = default
 region = us-east-1
 ```
 
-#### Option 2: Bucket policy in the data lake account
+#### Option 2: Bucket policy in the AIOps account
 
 The `put-bucket-policy` command replaces the whole policy. Run the following command to read the existing policy first:
 
@@ -559,7 +567,7 @@ Merge the following statements into the existing policy:
 {
   "Sid": "AiLogAnalystMcpList",
   "Effect": "Allow",
-  "Principal": { "AWS": "arn:aws:iam::111122223333:role/<server-role>" },
+  "Principal": { "AWS": "arn:aws:iam::888899990000:role/<server-role>" },
   "Action": "s3:ListBucket",
   "Resource": "arn:aws:s3:::<bucket>",
   "Condition": { "StringLike": { "s3:prefix": ["<prefix>*"] } }
@@ -567,7 +575,7 @@ Merge the following statements into the existing policy:
 {
   "Sid": "AiLogAnalystMcpRead",
   "Effect": "Allow",
-  "Principal": { "AWS": "arn:aws:iam::111122223333:role/<server-role>" },
+  "Principal": { "AWS": "arn:aws:iam::888899990000:role/<server-role>" },
   "Action": "s3:GetObject",
   "Resource": "arn:aws:s3:::<bucket>/<prefix>*"
 }
@@ -575,11 +583,11 @@ Merge the following statements into the existing policy:
 
 Check the following points for this option:
 
-- **Name a specific role.** Do not use `arn:aws:iam::111122223333:root`, so that only the server can read.
+- **Name a specific role.** Do not use `arn:aws:iam::888899990000:root`, so that only the server can read.
 - **Explicit Deny statements win.** A Deny in the existing policy, for example one limited to an organization or a VPC endpoint, overrides these Allow statements.
 - **SSE-KMS.** Add a statement to the key policy that allows the server role `kms:Decrypt`. You cannot use the AWS managed key `aws/s3` from another account.
 - **Object ownership.** If another account wrote objects and the bucket still uses ACLs, set Object Ownership to **Bucket owner enforced**.
-- **Both sides.** The server role in the server account also needs the read-only policy for the bucket. The EC2 stack adds it from `DataLakeBucket`, `DataLakePrefix` and `DataLakeRegion`. On AgentCore Runtime and a workstation, attach the policy to the role yourself.
+- **Both sides.** The server role in the MCP server account also needs the read-only policy for the bucket. The EC2 stack adds it from `DataLakeBucket`, `DataLakePrefix` and `DataLakeRegion`. On AgentCore Runtime and a workstation, attach the policy to the role yourself.
 
 #### Test the cross-account access
 
@@ -591,7 +599,7 @@ Run the following command from the server folder. On Amazon EC2, use the check c
 
 Expect `(True, '')`. Then ask your client to list the workloads in the data lake.
 
-To remove access, delete the reader role or the two bucket policy statements in the data lake account. For temporary access, add an `aws:CurrentTime` condition with `DateLessThan` to the trust policy or the bucket policy statements.
+To remove access, delete the reader role or the two bucket policy statements in the AIOps account. For temporary access, add an `aws:CurrentTime` condition with `DateLessThan` to the trust policy or the bucket policy statements.
 
 ### Multi-Region data lakes
 
@@ -599,7 +607,7 @@ A RISE with SAP landscape can have log groups in more than one AWS Region. The s
 
 To answer questions about several Regions from one server, use the following settings:
 
-- Let the AI Log Analyst workloads of every Region write to the same data lake bucket and prefix.
+- Let the SAP AI Log Analyst workloads of every Region write to the same data lake bucket and prefix.
 - Put the Region in each `data_lake_workload_name`, for example `PRD-EU-<SID>`. The same SID can exist in more than one Region, and `get_issues` merges reports by workload name.
 
 If your data residency rules need a data lake in each Region, deploy one server for each data lake. Connect your MCP client to each server.
@@ -633,7 +641,7 @@ The data lake parameters are the following:
 
 | Parameter | Default | Description |
 |---|---|---|
-| `DataLakeBucket` | required | The bucket of the AI Log Analyst `data_lake_location` |
+| `DataLakeBucket` | required | The bucket of the SAP AI Log Analyst `data_lake_location` |
 | `DataLakePrefix` | `ai-log-analyst/` | The path of `data_lake_location` without the bucket, ending with `/`. Blank for the bucket root |
 | `DataLakeRegion` | stack Region | Region of the bucket |
 | `DataLakeKmsKeyArn` | blank | Grants `kms:Decrypt` on this key for an SSE-KMS bucket |
@@ -828,7 +836,7 @@ The answers use the following terms:
 
 | The answer says | It means |
 |---|---|
-| Based on the AI Log Analyst reports | The answer came from the reports. Ask for a detailed log search to check a finding |
+| Based on the SAP AI Log Analyst reports | The answer came from the reports. Ask for a detailed log search to check a finding |
 | Not analyzed, or no data for a log group | The reports had little or no log data for that area. The area is unknown, and not clean |
 | Partial | The window held more data than one call reads. Ask again with a shorter window |
 | Seen on several systems | The same issue appears in the reports of two or more systems |
@@ -841,7 +849,7 @@ Every window tool returns a `coverage` block with the following gap reasons:
 |---|---|
 | `no_run` | No run covers this log group for this time |
 | `zero_lines` | Runs covered the log group but found no log lines |
-| `inaccessible` | AI Log Analyst did not get access to the log group in another account |
+| `inaccessible` | SAP AI Log Analyst did not get access to the log group in another account |
 | `no_data_run` | The run found no log lines at all |
 | `not_in_compressed_logs` | Log lines were found, but the group has no compressed output |
 | `not_written` | The run did not write this file |
@@ -908,7 +916,7 @@ The following table lists common problems, their causes and fixes:
 | `AccessDenied` on `GetObject` | The object resource does not cover the prefix, or the bucket uses SSE-KMS without `kms:Decrypt` |
 | `ExpiredToken` | The credentials expired. Refresh them. No restart is needed |
 | `workload_not_found` | The name is wrong, or a short name matches several workloads. The error lists the valid names |
-| No workloads listed | Wrong bucket, prefix or Region, or AI Log Analyst has not written data lake records yet |
+| No workloads listed | Wrong bucket, prefix or Region, or SAP AI Log Analyst has not written data lake records yet |
 | Answers say `partial` | The window holds more data than one call reads, or the index is still building. Narrow the window, or ask again in a minute |
 | Answers are out of date after a run | Runs are listed at most every `CATALOG_TTL_S` seconds. Ask again after a minute |
 | `address already in use` | Another process uses the port. Stop it, or choose another `--port` |
@@ -933,7 +941,7 @@ For AgentCore Runtime problems, see the [AgentCore Runtime guide](deployment/age
 
 The design rests on the following decisions:
 
-- **Runs found by their own time range.** AI Log Analyst files a run under the date its log range ends. The server lists every run of a workload and picks the runs that overlap the window.
+- **Runs found by their own time range.** SAP AI Log Analyst files a run under the date its log range ends. The server lists every run of a workload and picks the runs that overlap the window.
 - **Each event counted once.** Lines with their own timestamp are counted exactly. Template counts take the larger count for each stretch of time. Counts marked `count_approximate` were spread over the time range of a run.
 - **Fixed read budget.** A bounded read keeps the cost and memory of each call predictable. The answer says exactly what was not read.
 - **ETag checks.** Every read checks the ETag that the object was listed with, so a replaced file is never stale.
@@ -1015,14 +1023,14 @@ For a data lake at the bucket root, use `"s3:prefix": ["manifests/*", "analysis/
 
 ### Data lake bucket settings
 
-The server trusts the manifests and reports in the data lake. Protect the bucket that AI Log Analyst writes to:
+The server trusts the manifests and reports in the data lake. Protect the bucket that SAP AI Log Analyst writes to:
 
-- **Only the AI Log Analyst role writes to the prefix.** No other principal needs `s3:PutObject`, `s3:DeleteObject` or `s3:DeleteObjectVersion` on the prefix. This includes the role of this server.
+- **Only the SAP AI Log Analyst role writes to the prefix.** No other principal needs `s3:PutObject`, `s3:DeleteObject` or `s3:DeleteObjectVersion` on the prefix. This includes the role of this server.
 - **Turn on bucket versioning.** Then you can recover a replaced or deleted report. Only an administrator needs `s3:PutBucketVersioning` and `s3:PutLifecycleConfiguration` on the bucket, because a principal with either action can suspend versioning or expire old versions.
 - **Turn on Amazon S3 data events in AWS CloudTrail** for writes to the prefix. Then you can see who changed an object.
 - **Deny requests that do not use TLS.** This server always uses HTTPS. The policy protects the other clients of the bucket.
 
-The following bucket policy has three statements. The first denies requests without TLS. The second denies writes and version deletes on the prefix by any principal other than the AI Log Analyst role. The third denies changes to versioning and lifecycle rules by any principal other than an administrator role. Replace the bucket, prefix and roles. Keep a break-glass role in each `ArnNotEquals` list, because the statements also deny administrators.
+The following bucket policy has three statements. The first denies requests without TLS. The second denies writes and version deletes on the prefix by any principal other than the SAP AI Log Analyst role. The third denies changes to versioning and lifecycle rules by any principal other than an administrator role. Replace the bucket, prefix and roles. Keep a break-glass role in each `ArnNotEquals` list, because the statements also deny administrators.
 
 ```json
 {
@@ -1119,7 +1127,7 @@ The server and the stack give you the following signals:
 | Signal | Where |
 |---|---|
 | One log line for each tool call, with tool, arguments, response size, duration and caller | stderr, the journal on Amazon EC2, or the CloudWatch Logs of the runtime |
-| Startup line `AI Log Analyst MCP Server 1.0.0 ...` | The same log |
+| Startup line `SAP AI Log Analyst MCP server 1.0.0 ...` | The same log |
 | Optional call log in JSON lines | `MCP_CALL_LOG`. On Amazon EC2, use a path in `/opt/ai-log-analyst-mcp/index_cache/` |
 | Health check | The `health://status` resource |
 | Rejected network traffic | The VPC flow log group `/vpc/<stack>/flow-logs` |
@@ -1161,7 +1169,7 @@ aws cloudformation wait stack-delete-complete --stack-name "$STACK"
 aws s3 rb "s3://${ART_BUCKET}" --force      # optional: the package bucket is not part of the stack
 ```
 
-Deleting the stack deletes the instance, its volume with the cache, the VPC, the endpoints, the roles and the flow log group. Also remove the port forwarding policies of the users, and any cross-account role or bucket policy statements in the data lake account.
+Deleting the stack deletes the instance, its volume with the cache, the VPC, the endpoints, the roles and the flow log group. Also remove the port forwarding policies of the users, and any cross-account role or bucket policy statements in the AIOps account.
 
 For AgentCore Runtime, delete the runtime and the Amazon Elastic Container Registry (Amazon ECR) repository. Also delete the Gateway and Amazon Cognito resources if you created them, and the data lake policy of the execution role.
 
@@ -1170,7 +1178,7 @@ For AgentCore Runtime, delete the runtime and the Amazon Elastic Container Regis
 The following documents hold reference material:
 
 - [Technical reference](ai-log-analyst-mcp-technical-reference.md): every tool parameter and output field, internals and design rules, for developers.
-- [Data lake structure reference](ai-log-analyst-data-lake-structure-reference.md): the format of the data lake that AI Log Analyst writes.
+- [Data lake structure reference](ai-log-analyst-data-lake-structure-reference.md): the format of the data lake that SAP AI Log Analyst writes.
 - [Data lake contract](data-lake-contract.md): the format rules that the server relies on, with contract IDs and known limits.
 - [Container guide](deployment/container/README.md): image requirements and container settings.
 - [AgentCore Runtime guide](deployment/agentcore/README.md): deployment, client connection and troubleshooting on AgentCore Runtime.
@@ -1201,3 +1209,4 @@ The following table lists the changes to this README:
 | Date | Change |
 |---|---|
 | 2026-12-20 | Restructured to the common section order and the documentation style rules. |
+| 2026-12-21 | Separated the AIOps account and the MCP server account in the cross-account section. Removed a file row from the layout. Described how the SAP AI Log Analyst relates to this folder. Replaced the package upload with a clone. |

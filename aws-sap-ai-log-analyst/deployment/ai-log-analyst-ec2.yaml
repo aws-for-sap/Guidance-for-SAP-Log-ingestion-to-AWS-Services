@@ -25,10 +25,11 @@ Description: >-
 #     instance.
 #
 # What the instance role may do
-#   - CloudWatch Logs: READ ONLY (DescribeLogGroups, StartQuery, GetQueryResults) on log groups
-#     in this account that match LogGroupNamePattern, in any Region. No log writes.
+#   - CloudWatch Logs: READ ONLY (DescribeLogGroups, StartQuery, GetQueryResults, StopQuery) on log groups
+#     in the AIOps account that match LogGroupNamePattern, in any Region. No log writes.
+#     StopQuery ends a query that the analyst no longer waits for. It writes no log data.
 #   - Amazon Bedrock: InvokeModel / InvokeModelWithResponseStream on the foundation models that
-#     match BedrockModelArnPattern and on this account's matching inference profiles.
+#     match BedrockModelArnPattern and on the matching inference profiles of the AIOps account.
 #   - S3: read/write only under <WorkspacePrefix>/ in the workspace bucket, except
 #     <WorkspacePrefix>/app/ (read only), so the analyst can't replace the package that
 #     ai-log-analyst-install-app installs as root.
@@ -155,7 +156,7 @@ Parameters:
     AllowedPattern: '^[A-Za-z0-9.:_*-]+$'
     Description: >-
       Foundation model ID pattern the instance role may invoke, in any Region (cross-Region
-      inference profiles route to several Regions). The role may also invoke this account's
+      inference profiles route to several Regions). The role may also invoke the AIOps account's
       inference profiles whose ID ends with this pattern (for example us.<pattern>). Change it
       when you change BedrockModelId. Set "*" to allow every model and inference profile.
   AllowBedrockMarketplaceSubscribe:
@@ -170,12 +171,15 @@ Parameters:
   LogGroupNamePattern:
     Type: String
     Default: "/sap/*"
-    AllowedPattern: '^[A-Za-z0-9_./#*-]+$'
+    AllowedPattern: '^[A-Za-z0-9_./#*-]+(,[A-Za-z0-9_./#*-]+){0,2}$'
     Description: >-
-      Log group names in THIS account the instance role may query, as an IAM wildcard.
+      Log group names in the AIOps account that the instance role may query, as an IAM wildcard.
       The default "/sap/*" allows only log groups whose names start with /sap/. Set it to
-      match your names, e.g. "/sap-logserv/*" or "sap-*". "*" allows every log group. Log
-      groups in other accounts are controlled by the cross-account roles, not by this value.
+      match your names, for example "/sap-logserv/*" or "sap-*". To read the toolkit and the connector
+      log groups, enter up to three patterns separated by commas without spaces, for example
+      "/sap/*,/sap-logserv/*". The single pattern "/sap*" is an alternative that matches both prefixes.
+      "*" allows every log group. Log groups in Ingestion accounts are controlled by the cross-account
+      roles, not by this value.
   StarterLogGroupName:
     Type: String
     Default: ""
@@ -227,9 +231,9 @@ Parameters:
     Type: CommaDelimitedList
     Default: ""
     Description: >-
-      Optional. Comma-separated IAM role ARNs in other accounts that the instance role may assume
+      Optional. Comma-separated IAM role ARNs in Ingestion accounts that the instance role may assume
       to query their log groups (assume_role_arn or default_assume_role_arn_on_all_cw_log_groups
-      in the config), e.g. arn:aws:iam::111122223333:role/ai-log-analyst-cw-reader.
+      in the config), for example arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader.
 
 Conditions:
   UseFirstAz: !Equals [!Ref AvailabilityZone, ""]
@@ -424,7 +428,7 @@ Resources:
       Tags:
         - { Key: Name, Value: !Sub "${AWS::StackName}-ec2messages-endpoint" }
 
-  LogsEndpoint:                 # CloudWatch Logs Insights queries (StartQuery, GetQueryResults)
+  LogsEndpoint:                 # CloudWatch Logs Insights queries (StartQuery, GetQueryResults, StopQuery)
     Type: AWS::EC2::VPCEndpoint
     Condition: CreateEndpoints
     Properties:
@@ -630,12 +634,35 @@ Resources:
               - Sid: LogsInsightsStartQuery
                 Effect: Allow
                 Action: logs:StartQuery
+                # LogGroupNamePattern holds one to three patterns separated by commas. The Select
+                # entries repeat the list three times, so the first three entries always exist. A
+                # single pattern gives three identical entries, which is harmless in an IAM policy.
                 Resource:
-                  - !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${LogGroupNamePattern}"
-                  - !Sub "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${LogGroupNamePattern}:*"
+                  - !Sub
+                    - "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${Pattern}"
+                    - Pattern: !Select [0, !Split [",", !Sub "${LogGroupNamePattern},${LogGroupNamePattern},${LogGroupNamePattern}"]]
+                  - !Sub
+                    - "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${Pattern}:*"
+                    - Pattern: !Select [0, !Split [",", !Sub "${LogGroupNamePattern},${LogGroupNamePattern},${LogGroupNamePattern}"]]
+                  - !Sub
+                    - "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${Pattern}"
+                    - Pattern: !Select [1, !Split [",", !Sub "${LogGroupNamePattern},${LogGroupNamePattern},${LogGroupNamePattern}"]]
+                  - !Sub
+                    - "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${Pattern}:*"
+                    - Pattern: !Select [1, !Split [",", !Sub "${LogGroupNamePattern},${LogGroupNamePattern},${LogGroupNamePattern}"]]
+                  - !Sub
+                    - "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${Pattern}"
+                    - Pattern: !Select [2, !Split [",", !Sub "${LogGroupNamePattern},${LogGroupNamePattern},${LogGroupNamePattern}"]]
+                  - !Sub
+                    - "arn:${AWS::Partition}:logs:*:${AWS::AccountId}:log-group:${Pattern}:*"
+                    - Pattern: !Select [2, !Split [",", !Sub "${LogGroupNamePattern},${LogGroupNamePattern},${LogGroupNamePattern}"]]
               - Sid: LogsInsightsGetResults   # GetQueryResults takes a query ID, not a log group name
                 Effect: Allow
                 Action: logs:GetQueryResults
+                Resource: "*"
+              - Sid: LogsInsightsStopQuery    # StopQuery takes a query ID too; the analyst stops a query that it no longer waits for
+                Effect: Allow
+                Action: logs:StopQuery
                 Resource: "*"
               # ---- Amazon Bedrock ----
               # A cross-Region inference profile needs the profile AND the foundation model in every
@@ -946,7 +973,7 @@ Resources:
                   bedrock_region: "${BedrockRegionValue}"
 
                   # Cross-account log groups (v5.8.5). The role must also be in the stack's CrossAccountRoleArns.
-                  # default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::111122223333:role/ai-log-analyst-cw-reader"
+                  # default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::444455556666:role/ai-log-analyst-cw-reader"
                   # default_assume_role_region_on_all_cw_log_groups: "${AWS::Region}"
 
                   prompt_template_location: "/opt/ai-log-analyst/app/"

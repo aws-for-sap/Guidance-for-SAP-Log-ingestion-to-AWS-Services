@@ -9,6 +9,8 @@ import sys
 import boto3
 import yaml
 
+from connector.clients import client_config
+
 VALID_RETENTION_DAYS = {
     0, 1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365,
     400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653,
@@ -28,7 +30,7 @@ def _read_s3_uri(uri, region=None):
         raise ValueError(f"Invalid S3 URI: {uri}")
     bucket, key = parts
     region = region or os.environ.get("AWS_REGION") or None
-    s3 = boto3.client("s3", region_name=region) if region else boto3.client("s3")
+    s3 = boto3.client("s3", region_name=region, config=client_config()) if region else boto3.client("s3", config=client_config())
     resp = s3.get_object(Bucket=bucket, Key=key)
     return resp["Body"].read()
 

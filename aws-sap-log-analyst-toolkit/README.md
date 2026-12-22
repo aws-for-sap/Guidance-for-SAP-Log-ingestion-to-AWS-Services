@@ -1,13 +1,13 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP Log Analyst Toolkit
+# SAP AI Log Analyst toolkit
 
 > **Important:** This sample code is a non-production reference implementation. It is for demonstration and evaluation. It is not intended for production use without your own review, testing and security assessment. Before you use it with production workloads, review the AWS Identity and Access Management (IAM) permissions and the cost. Also review the logs that it collects with their retention, and the changes that it makes on each host. See [Notices](#notices).
 
 ## Overview
 
-The AI Log Analyst reads logs in Amazon CloudWatch Logs and uses Amazon Bedrock to report on them. It is in the `aws-sap-ai-log-analyst` folder of this repository: [AWS SAP AI Log Analyst](../aws-sap-ai-log-analyst/README.md). The AWS SAP Log Analyst Toolkit covers the work before and around the analyst in a multi-system SAP landscape:
+The SAP AI Log Analyst reads logs in Amazon CloudWatch Logs and uses Amazon Bedrock to report on them. It is in the `aws-sap-ai-log-analyst` folder of the Guidance repository: [SAP AI Log Analyst](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst). The SAP AI Log Analyst toolkit covers the work before and around the analyst in a multi-system SAP landscape:
 
 - **Collect.** It configures the Amazon CloudWatch agent on SAP hosts on Linux and on Windows print and SAP EHS WWI hosts. All logs use one log group naming convention.
 - **Schedule.** It runs the analyst for many SAP systems from one cron line, under one lock.
@@ -20,7 +20,7 @@ SAP EHS WWI is the Windows Wordprocessor Integration of SAP Environment, Health,
 | `AILogAnalyst-DeployCWAgentConfig-Windows` | SSM Command document, created by a CloudFormation template | `SYSTEM` on the Windows host | Ship Windows event channels, printer status and WWI request-trace errors |
 | `ai-log-analyst-run-batch` | Bash script for cron | The analyst app user | Run the analyst for a list of workload configs in sequence |
 
-The toolkit does not install the CloudWatch agent. It does not create IAM roles or AWS Key Management Service (AWS KMS) keys, and it does not call Amazon Bedrock itself. The SSM documents do not need the analyst, and the batch script works with any workload config.
+The toolkit does not install the CloudWatch agent. It does not create IAM roles or AWS Key Management Service (AWS KMS) keys, and it does not call Amazon Bedrock itself. The SSM documents do not need the analyst, and the batch script works with any workload config. The SSM documents run on the SAP hosts in the SAP systems account. The batch runner runs on the analyst instance in the AIOps account.
 
 ## Architecture
 
@@ -30,14 +30,14 @@ Figure 1: SAP AI Log Analyst toolkit architecture
 
 ![Architecture diagram of the toolkit that configures the CloudWatch agent on SAP hosts for the SAP AI Log Analyst](architecture.png)
 
-An operator deploys two CloudFormation stacks, which create the two SSM documents. The operator runs the documents with AWS Systems Manager Run Command. On each host, the CloudWatch agent then sends log lines to the `/sap/` log groups in CloudWatch Logs with the `PutLogEvents` API. On the SAP AI Log Analyst instance, cron runs the batch script. The analyst reads the log groups with CloudWatch Logs Insights and calls Amazon Bedrock with `InvokeModel`. The figure shows the SAP hosts on Linux, the Windows hosts and the analyst as Amazon EC2 instances. The toolkit creates no network resources, so the figure shows no VPC. The root folder of the toolkit has the editable source `architecture.drawio`, the SVG copy `architecture.svg` and the scene `architecture.tsx`.
+An operator deploys two CloudFormation stacks, which create the two SSM documents. The operator runs the documents with AWS Systems Manager Run Command. On each host, the CloudWatch agent then sends log lines to the `/sap/` log groups in CloudWatch Logs with the `PutLogEvents` API. On the SAP AI Log Analyst instance, cron runs the batch script. A workload config can be a local file or an `s3://` URI of an Amazon Simple Storage Service (Amazon S3) object. The figure does not show this config source. The analyst reads the log groups with CloudWatch Logs Insights and calls Amazon Bedrock with `InvokeModel`. The figure shows the SAP hosts on Linux, the Windows hosts and the analyst as Amazon EC2 instances. The figure shows one Region and three accounts. The SAP systems account holds the SAP hosts and the SSM documents. The Ingestion account holds the log groups. The AIOps account holds the analyst, which assumes a role in the Ingestion account. The optional parameter `LogsTargetRoleArn` supports the arrow between the SAP systems account and the Ingestion account. The figure labels this arrow `send logs`. See [Deliver logs to another account](#deliver-logs-to-another-account). You can also use one account for the SAP hosts and the log groups. This is the simple alternative. The toolkit creates no network resources, so the figure shows no VPC. The root folder of the toolkit has the editable source `architecture.drawio`, the SVG copy `architecture.svg` and the scene `architecture.tsx`.
 
 The flow has the following steps:
 
 1. **Deploy.** An operator deploys the two CloudFormation templates. Each template creates one SSM Command document.
 2. **Configure a Linux host.** Run Command runs the Linux document as `root`. The script detects the SAP role of the host, writes a CloudWatch agent configuration and applies it with `fetch-config`.
 3. **Configure a Windows host.** Run Command runs the Windows document as `SYSTEM`. The script installs up to two collector scripts as scheduled tasks and adds its agent configuration with `append-config`.
-4. **Ship.** The CloudWatch agent sends log lines over HTTPS with the credentials of the Amazon Elastic Compute Cloud (Amazon EC2) instance profile. The agent sends the lines to `/sap/` log groups with a set retention.
+4. **Ship.** The CloudWatch agent sends log lines over HTTPS with the credentials of the Amazon Elastic Compute Cloud (Amazon EC2) instance profile. The agent sends the lines to `/sap/` log groups with a set retention. With the optional parameter `LogsTargetRoleArn`, the agent assumes a writer role in the Ingestion account and sends the lines there. Without it, the log groups are in the account of the host. See [Deliver logs to another account](#deliver-logs-to-another-account).
 5. **Analyze.** Cron runs `ai-log-analyst-run-batch` on the analyst instance. The script runs the analyst once for each workload config in a list file.
 6. **Report.** The analyst reads the log groups with CloudWatch Logs Insights and calls Amazon Bedrock. It writes a report for each workload config.
 
@@ -69,13 +69,13 @@ architecture.tsx                               scene that draws the diagram (aws
 
 Before you deploy, make sure that you have the following:
 
-1. **An AWS account and AWS Region** where the SAP hosts run. You need permission to deploy CloudFormation stacks and to run SSM commands.
+1. **A SAP systems account and an AWS Region** where the SAP hosts run. The toolkit sends the logs to the log groups of this account. To send the logs to a separate Ingestion account, set `LogsTargetRoleArn` as described in [Deliver logs to another account](#deliver-logs-to-another-account). You need permission to deploy CloudFormation stacks and to run SSM commands.
 2. **Hosts managed by Systems Manager**, with SSM Agent running.
 3. **The CloudWatch agent installed** on each host. Install it with the `AWS-ConfigureAWSPackage` SSM document and the package `AmazonCloudWatchAgent`. The Windows document stops with an error if the agent is missing.
 4. **Instance profile permissions.** Attach the `CloudWatchAgentServerPolicy` AWS managed policy. It includes `logs:PutRetentionPolicy`, which the agent needs to set the retention of each log group. If you replace the managed policy with a policy of your own, include that action. Also check that no service control policy (SCP) or permissions boundary denies it. See [Production hardening](#production-hardening).
 5. **On Linux hosts:** `python3`. The document uses it to validate the generated configuration before it applies it.
 6. **On Windows hosts:** Windows PowerShell 5.1.
-7. **For the batch runner:** an Amazon EC2 instance with the AI Log Analyst installed, with its wrapper `/usr/local/bin/ai-log-analyst-run`. The script also needs `bash` and `flock` from the `util-linux` package.
+7. **For the batch runner:** an Amazon EC2 instance in the AIOps account, with the SAP AI Log Analyst installed, with its wrapper `/usr/local/bin/ai-log-analyst-run`. The script also needs `bash` and `flock` from the `util-linux` package.
 
 ### Supported versions
 
@@ -118,7 +118,7 @@ aws ssm send-command --region us-east-1 \
   --document-name AILogAnalyst-DeployCWAgentConfig \
   --targets Key=InstanceIds,Values=<instance-id> \
   --parameters 'SAPSID=S4H,HANASID=HDB' \
-  --comment "AI Log Analyst agent configuration, first host"
+  --comment "SAP AI Log Analyst agent configuration, first host"
 ```
 
 Use the same `SAPSID` and `HANASID` on every host of the system. The document detects the role of each host. For other SAP workloads, set `WorkloadType`. The following commands show the three other workload types:
@@ -188,7 +188,7 @@ aws ssm send-command --region us-east-1 \
 
 ### Step 5: Install the batch runner
 
-On the AI Log Analyst instance, run the following command as a user with sudo:
+On the SAP AI Log Analyst instance, run the following command as a user with sudo:
 
 ```bash
 sudo install -m 0755 scheduling/ai-log-analyst-run-batch /usr/local/bin/ai-log-analyst-run-batch
@@ -221,6 +221,7 @@ The Linux document has the following parameters:
 | `WorkloadEnvironment` | `prd` | `sbx`, `dev`, `pp`, `prd` | The `<env>` path token for `cloud-connector` and `job-scheduler` |
 | `DPAgentSID` | `NONE` | `NONE`, or one upper-case letter and two to four upper-case letters or digits | SID of the Data Provisioning Agent installation. Required for `dp-agent` |
 | `RMJCollectAppLogs` | `false` | `true`, `false` | For `job-scheduler` only. Set `true` on the one node that collects the shared application logs |
+| `LogsTargetRoleArn` | Empty | Empty, or the ARN of an IAM role | ARN of the writer role in the Ingestion account. When set, the agent sends the logs to that account. Pass the same value on every run, because each run replaces the agent configuration. See [Deliver logs to another account](#deliver-logs-to-another-account) |
 
 The document detects the SAP HANA, ASCS and ERS instance numbers from the first matching directory on the host. When a directory matches, the detected number replaces the parameter value. Set `AppServerInstance` when a host runs more than one application server instance.
 
@@ -246,6 +247,7 @@ The Windows document has the following parameters:
 | `CollectMetrics` | `false` | Add a metrics section: CPU, memory, disk, paging and network, plus Print Queue totals for `print`. The analyst does not use metrics |
 | `BackupExistingConfig` | `true` | Copy every existing agent configuration file first |
 | `CollectAgentLog` | `false` | Ship the log of the agent itself. See [Key design decisions](#key-design-decisions) before you set `true` |
+| `LogsTargetRoleArn` | Empty | ARN of the writer role in the Ingestion account. When set, the agent sends the logs to that account. The setting applies to every log that the agent sends from the host. See [Deliver logs to another account](#deliver-logs-to-another-account) |
 
 The default for `ExcludedPrinterNames` is `Microsoft Print to PDF,Microsoft XPS Document Writer,OneNote (Desktop)`. To exclude one more queue, append its name, as in the following example:
 
@@ -368,7 +370,7 @@ The batch script holds no list of SAP systems. You set the scope in the followin
 
 To add a system to a scheduled run, create its workload config and add one line to the list file. The cron line does not change. The following example covers three production systems and two report types.
 
-First, create one workload config for each system and report type. Start from the minimal sample workload config in the [`aws-sap-ai-log-analyst`](../aws-sap-ai-log-analyst/) folder of this repository. Keep it in the same folder as `ai-log-analyst-customer-defaults.yaml`. The following settings change for each system:
+First, create one workload config for each system and report type. Start from the minimal sample workload config in the [`aws-sap-ai-log-analyst`](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst) folder of the Guidance repository. Keep it in the same folder as `ai-log-analyst-customer-defaults.yaml`. The following settings change for each system:
 
 ```yaml
 # /opt/ai-log-analyst/config/prd-s4h.yaml: full SAP scope for S4H and its database HS4
@@ -452,7 +454,7 @@ Complete the following checks after the first run on each host type.
    Get-Content C:\ProgramData\AILogAnalyst\collector.log -Tail 5
    ```
 
-4. **Check the log groups.** Run the following command from any workstation with read access. Each group must show the expected retention:
+4. **Check the log groups.** Run the following command from any workstation with read access. Each group must show the expected retention. If you set `LogsTargetRoleArn`, use credentials of the Ingestion account:
 
    ```bash
    aws logs describe-log-groups --region us-east-1 \
@@ -499,9 +501,19 @@ The following sections describe common problems and how to fix them.
 
 **Cause:** The instance profile does not allow `logs:PutRetentionPolicy`. `CloudWatchAgentServerPolicy` includes the action. The error occurs when a custom or scoped policy replaces the managed policy without the action. It also occurs when an SCP or a permissions boundary denies the action.
 
-**Fix:** Allow `logs:PutRetentionPolicy` for `arn:aws:logs:us-east-1:111122223333:log-group:/sap/*` in the policy of the instance profile, or remove the deny from the SCP or permissions boundary.
+**Fix:** Allow `logs:PutRetentionPolicy` for `arn:aws:logs:us-east-1:555566667777:log-group:/sap/*` in the policy of the instance profile, or remove the deny from the SCP or permissions boundary. If you set `LogsTargetRoleArn`, add the action to the writer role in the Ingestion account.
 
 **Verification:** The `describe-log-groups` command in [Verify](#verify) shows a `retentionInDays` value for each group.
+
+### Logs do not arrive in the Ingestion account
+
+**Symptom:** The `/sap/` log groups do not exist in the Ingestion account. The agent log shows `AccessDenied` or an `AssumeRole` error.
+
+**Cause:** The trust policy of the writer role does not name the instance role of the host. Or the instance role has no `sts:AssumeRole` permission on the writer role. Or the writer role lacks a log action.
+
+**Fix:** Compare the trust policy and the permissions with the examples in [Deliver logs to another account](#deliver-logs-to-another-account). Run the document again with the same `LogsTargetRoleArn` value.
+
+**Verification:** The `describe-log-groups` command in the Ingestion account lists the `/sap/` log groups.
 
 ### A cluster node stops shipping logs after an ASCS or ERS move
 
@@ -558,15 +570,136 @@ The following sections describe common problems and how to fix them.
 The toolkit makes the following design decisions:
 
 - **The Linux document replaces the agent configuration.** It applies its configuration with `fetch-config`, which supersedes every other configuration of the agent. If another team configures the agent on these hosts, merge their settings into the template first.
+- **Cross-account delivery is optional.** `LogsTargetRoleArn` is empty by default, and the documents then write the same configuration as before. When it is set, the documents write the role in the `logs` section only, so the `CWAgent` metrics stay in the account of the host.
 - **The Windows document adds its configuration.** In `append` mode, it adds its file beside existing configurations with `append-config`. It edits or deletes no other configuration. The one exception is leftover `*.tmp` files in the `Configs` folder of the agent. A failed earlier apply leaves them, and the document uses their presence to detect a failed apply.
 - **Timestamps come from the log line.** The Linux document parses syslog-style and cluster logs with the host time zone, which it detects on each host. A backlog that the agent replays after an outage keeps its real times.
 - **The Linux agent restarts whenever it stops.** A cluster move of ASCS or ERS unmounts the file systems that the agent reads. This stops the agent. A systemd drop-in, `restart.conf`, sets `Restart=always` with a 30-second delay. It is installed on every host and has no effect where there is no cluster.
 - **One file for each wildcard entry.** The agent sends only the most recently modified file that a wildcard matches. SAP writes some logs as one file for each process, such as `dev_w0` and `dev_w1`. The SAP HANA trace patterns include the port and rotation number, so they do not match other traces.
 - **The Linux document always includes metrics.** It sends CPU, memory, swap and disk metrics to the `CWAgent` namespace. The analyst reads only logs, so you can remove the `metrics` block from the template. On Windows, metrics are off by default.
 - **The Windows agent log is off by default.** On its first read, the agent sends every old line of its own log. It stamps each line with the current time. Months-old errors then look new.
-- **The Windows deployable template is generated.** SSM limits the content of a document to 64 KB, and the commented source is about 116 KB. A build strips comments from the embedded PowerShell and proves that the result is token-for-token equivalent.
+- **The Windows deployable template is generated.** SSM limits the content of a document to 64 KB, and the commented source is about 117 KB. A build strips comments from the embedded PowerShell and proves that the result is token-for-token equivalent.
 - **The harvester starts with a baseline.** Its first run ships nothing, so months of WWI trace history do not appear as new.
 - **The batch reads the clock once.** With `--days`, a batch that runs past midnight UTC analyzes the same days for every config.
+
+## Deliver logs to another account
+
+The CloudWatch agent can send logs to Amazon CloudWatch Logs in another account. The optional parameter `LogsTargetRoleArn` of both documents turns this on. The architecture figure shows this layout. The SAP hosts are in a SAP systems account, and the log groups are in an Ingestion account.
+
+The parameter has the following effect:
+
+- **Empty (default).** The documents write the same agent configuration as before. The agent sends the logs to the account and Region of the host.
+- **A role ARN.** The documents write `credentials` with `role_arn` in the `logs` section of the agent configuration. The agent assumes the role and sends the logs to the account that owns the role. The documents write no `credentials` entry in the `agent` or `metrics` section, so the `CWAgent` metrics stay in the account of the host.
+
+The setting follows the AWS documentation of the CloudWatch agent. See [Manually create or edit the CloudWatch agent configuration file](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-Configuration-File-Details.html) and [Sending metrics, logs, and traces to a different account](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch-Agent-common-scenarios.html#CloudWatch-Agent-send-to-different-AWS-account). The role applies to every log that the agent sends from the host. The toolkit creates no IAM roles, so you create the roles in the following order. The instance role of the SAP hosts must exist before you start:
+
+1. In the Ingestion account, create the writer role with the trust policy and the permissions policy in this section. The writer role allows `logs:CreateLogGroup`, so the agent creates the log groups and sets their retention. You do not create them.
+2. In the SAP systems account, add the `sts:AssumeRole` policy in this section to the instance role of the SAP hosts.
+3. Deploy the two stacks again, so that the documents have the parameter. See [Step 1](#step-1-deploy-the-ssm-documents).
+4. Run the document on one test host with `LogsTargetRoleArn` set. Use Run Command, or create a State Manager association with the same parameters.
+5. Check the result as described later in this section. Then roll out as in [Step 4](#step-4-roll-out-to-the-remaining-hosts).
+
+The writer role in the Ingestion account has the following trust policy. It names the instance role of the SAP hosts in the SAP systems account:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": "arn:aws:iam::555566667777:role/sap-host-instance-role"
+      },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}
+```
+
+The writer role has the following permissions policy. It limits the log actions to the `/sap/*` log groups of the Ingestion account. Replace the Region and the account ID:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "SapLogGroups",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:PutLogEvents",
+        "logs:DescribeLogStreams",
+        "logs:PutRetentionPolicy"
+      ],
+      "Resource": [
+        "arn:aws:logs:us-east-1:444455556666:log-group:/sap/*",
+        "arn:aws:logs:us-east-1:444455556666:log-group:/sap/*:log-stream:*"
+      ]
+    },
+    {
+      "Sid": "NoResourceLevelSupport",
+      "Effect": "Allow",
+      "Action": "logs:DescribeLogGroups",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+The AWS documentation names `CloudWatchAgentServerPolicy` for the roles of both accounts. The preceding policy gives the writer role the same log access on `/sap/*` only. Test it on one host of each role before you roll out.
+
+The instance role of the SAP hosts needs the following policy in addition to its own policies. Keep `CloudWatchAgentServerPolicy` or your scoped policy on the instance role:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "sts:AssumeRole",
+      "Resource": "arn:aws:iam::444455556666:role/sap-logs-writer"
+    }
+  ]
+}
+```
+
+The following command runs the Linux document with the parameter. The Windows document takes the same parameter:
+
+```bash
+aws ssm send-command --region us-east-1 \
+  --document-name AILogAnalyst-DeployCWAgentConfig \
+  --document-version "$DOC_VERSION" \
+  --instance-ids i-0123456789abcdef0 \
+  --parameters 'SAPSID=S4H,HANASID=HDB,LogsTargetRoleArn=arn:aws:iam::444455556666:role/sap-logs-writer'
+```
+
+Check the delivery with the following commands. Run the first command with credentials of the Ingestion account. It must list the `/sap/` log groups with their retention. Run the second command with credentials of the SAP systems account. It must list no `/sap/` log group that has new lines:
+
+```bash
+# Credentials of the Ingestion account
+aws logs describe-log-groups --region us-east-1 \
+  --log-group-name-prefix /sap/ \
+  --query 'logGroups[].[logGroupName,retentionInDays]' --output table
+
+# Credentials of the SAP systems account
+aws logs describe-log-groups --region us-east-1 \
+  --log-group-name-prefix /sap/ \
+  --query 'logGroups[].logGroupName' --output table
+```
+
+Log groups that the agent created in the SAP systems account earlier stay there. The agent sends no new lines to them.
+
+The analyst reads the log groups in the Ingestion account. Its instance role in the AIOps account assumes a reader role in the Ingestion account. The reader role allows Amazon CloudWatch Logs Insights queries on the `/sap/*` log groups. Deploy the analyst stack first, because the reader role trusts the instance role of the analyst. Then create the reader role and set `CrossAccountRoleArns` in the analyst stack, as described in [Cross-account log groups](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst#cross-account-log-groups).
+
+To return to one account, run the document again with `LogsTargetRoleArn` empty. The agent then sends new lines to the account of the host. The log groups in the Ingestion account keep their data until the retention ends.
+
+The log group names hold no account ID. Two SAP systems accounts with the same SID write to the same log groups in the Ingestion account. Use one SID in one Ingestion account. You can also use one account for the SAP hosts and the log groups, and leave the parameter empty. This is the simple alternative.
+
+The delivery is not tested on a host yet. The documents and the generated configuration are checked offline only. The following items are open:
+
+- **Retention and log group listing.** The agent sets the retention and lists log groups. These calls are expected to use the assumed role. Confirm this on a test host.
+- **Windows `append` mode.** The document writes `credentials` in the `logs` section of its own configuration file. The AWS documentation does not state whether the agent keeps this entry when it merges the file with another configuration. Test `append` mode on a host that has a second configuration. Use `replace` mode on a host that has no other configuration.
+- **Windows document size.** The content of the generated Windows document is 63,409 bytes. The SSM limit is 65,536 bytes. Deploy the stack once to confirm that SSM accepts the document.
 
 ## Security
 
@@ -577,7 +710,7 @@ The toolkit runs privileged code on SAP and Windows hosts and ships security-rel
 | Input validation | Every SSM parameter is limited by `allowedValues` or `allowedPattern`. Windows patterns exclude quotes, backticks and `$` | Do not grant `ssm:SendCommand` on `AWS-RunShellScript` to principals who only run these documents |
 | Privileged code on hosts | The Linux script and the agent run as `root`. The Windows script and the collectors run as `SYSTEM` | Limit who can sign in to the hosts, and who can run and change the documents |
 | Windows collector folder | The document sets the owner of `C:\ProgramData\AILogAnalyst` to `Administrators` with a protected ACL for `SYSTEM` and `Administrators` only. It stops, before it changes any ACL, if the folder or anything under it is a junction or symbolic link, and it passes `/L` to every `icacls` call. It also stops if it cannot verify the ACL | Do not grant other principals write access to the folder |
-| IAM | Creates no IAM roles or policies | Scope log write permissions and `logs:PutRetentionPolicy` to `/sap/*`. Limit read access on `/sap/*` to the analyst role and named operators |
+| IAM | Creates no IAM roles or policies | Scope log write permissions and `logs:PutRetentionPolicy` to `/sap/*`. Limit read access on `/sap/*` to the analyst role and named operators. For delivery to another account, limit the trust policy of the writer role to the instance role of the SAP hosts |
 | Data in logs | Ships `os/secure`, `os/audit`, the SAP Security Audit Log, the SAP HANA audit log, and the SAP Cloud Connector audit and access logs. Never ships SAP Cloud Connector `tunnel_traffic` traces. Windows informational events are off by default | Classify each log group. Associate a customer managed AWS KMS key with the security and audit groups. Decide whether you can send these logs to Amazon Bedrock |
 | Network | Opens no listener. The StatsD and collectd inputs of the agent are not enabled | No action |
 | AI input | Collectors write lines in a fixed format | Treat log text as untrusted input to the analyst. Anything that writes a log line can influence the prompt, so use the prompt-injection controls of the analyst |
@@ -601,8 +734,8 @@ The toolkit runs privileged code on SAP and Windows hosts and ships security-rel
         "logs:PutRetentionPolicy"
       ],
       "Resource": [
-        "arn:aws:logs:us-east-1:111122223333:log-group:/sap/*",
-        "arn:aws:logs:us-east-1:111122223333:log-group:/sap/*:log-stream:*"
+        "arn:aws:logs:us-east-1:555566667777:log-group:/sap/*",
+        "arn:aws:logs:us-east-1:555566667777:log-group:/sap/*:log-stream:*"
       ]
     },
     {
@@ -662,10 +795,10 @@ Use the following controls for the people and roles that run the toolkit:
   ```bash
   aws logs associate-kms-key --region us-east-1 \
     --log-group-name /sap/s4h/os/secure \
-    --kms-key-id arn:aws:kms:us-east-1:111122223333:key/<key-id>
+    --kms-key-id arn:aws:kms:us-east-1:444455556666:key/<key-id>
   aws logs associate-kms-key --region us-east-1 \
     --log-group-name /sap/s4h/app/security-audit-sm20 \
-    --kms-key-id arn:aws:kms:us-east-1:111122223333:key/<key-id>
+    --kms-key-id arn:aws:kms:us-east-1:444455556666:key/<key-id>
   ```
 
 ## Monitoring and alerting
@@ -805,3 +938,6 @@ The following table lists the changes to this README:
 | Date | Change |
 |---|---|
 | 2026-12-20 | Restructured to the common section order and the documentation style rules. |
+| 2026-12-21 | The figure shows a SAP systems account, an Ingestion account and an AIOps account. Added the section on delivery to another account. |
+| 2026-12-21 | Added the optional parameter `LogsTargetRoleArn` to both documents. It sends the logs to an Ingestion account. The delivery is not tested on a host yet. |
+| 2026-12-21 | Aligned the component names, the example account IDs and the links to the analyst. The deployment order puts the analyst stack before the reader role. |

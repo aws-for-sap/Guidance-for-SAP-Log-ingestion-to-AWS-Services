@@ -3,7 +3,7 @@
 
 # Deployment files
 
-This folder holds the deployment files for AWS SAP AI Log Analyst. The [main README](../README.md#deployment) describes how to use them.
+This folder holds the deployment files for SAP AI Log Analyst. The [main README](../README.md#deployment) describes how to use them.
 
 The folder has these contents:
 

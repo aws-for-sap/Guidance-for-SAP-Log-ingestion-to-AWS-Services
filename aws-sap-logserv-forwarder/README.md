@@ -1,13 +1,13 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP LogServ Log Forwarder
+# SAP LogServ Log Forwarder
 
 > **Important:** This sample code is a non-production reference implementation. It is for demonstration and evaluation. It is not intended for production use without your own review, testing and security assessment. Before you use it with production workloads, review the AWS Identity and Access Management (IAM) policies, the encryption settings and the network controls. See [Notices](#notices).
 
 ## Overview
 
-LogServ is an SAP Enterprise Cloud Services (SAP ECS) service for collection, storage, forwarding and access of logs. It centralizes logs from all systems, applications, and SAP ECS services that a RISE with SAP customer uses. The LogServ architecture has the following parts:
+RISE with SAP LogServ is an SAP Enterprise Cloud Services (SAP ECS) service for collection, storage, forwarding and access of logs. It centralizes logs from all systems, applications, and SAP ECS services that a RISE with SAP customer uses. The SAP LogServ architecture has the following parts:
 
 - **Data Landing Zone (DLZ)**: Collection and pre-processing of logs
 - **Customer Landing Zone (CLZ)**: An isolated data lake for each customer with the following components:
@@ -17,13 +17,13 @@ LogServ is an SAP Enterprise Cloud Services (SAP ECS) service for collection, st
 
 The log format is **TCP JSON compressed (json.gz)**. These are gzip-compressed NDJSON files.
 
-The forwarder is a high-throughput AWS Lambda function. It reads SAP ECS LogServ log files from a cross-account Amazon SQS queue and decompresses the gzipped Newline-Delimited JSON (NDJSON) files. It applies category-based filtering and copies the qualifying files to a destination Amazon S3 bucket.
+The forwarder is a high-throughput AWS Lambda function. It reads SAP LogServ log files from a cross-account Amazon SQS queue and decompresses the gzipped Newline-Delimited JSON (NDJSON) files. It applies category-based filtering and copies the qualifying files to a destination Amazon S3 bucket.
 
-This repository is part of [Guidance for SAP Log ingestion to AWS Services](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services). The forwarder copies LogServ files to an S3 bucket in your own account. Other tools can then read the copies.
+This folder is a component of the [Guidance for SAP Log ingestion to AWS Services](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services) repository. The forwarder copies SAP LogServ files to the destination bucket in the Staging account. The [CloudWatch Ingestion connector](../aws-sap-logserv-cloudwatch-ingestion/README.md) in the Ingestion account then reads the copies.
 
 ### Log categories and data sources
 
-LogServ groups logs into categories and subcategories. The following sections list the categories and the source of each category.
+SAP LogServ groups logs into categories and subcategories. The following sections list the categories and the source of each category.
 
 #### Infrastructure logs
 
@@ -50,9 +50,11 @@ In the following table, `<SID>` is the SAP System Identifier (SID), the unique t
 | bobj_bi       | BI-IPS, webapp, tomcat                                           | /usr/sap/\<SID\>/SBO/sap_bobj/logging |
 | sybase        | install                                                          | /sybase/\<SID\>/ASE-*/install |
 
+> **Note:** The key check of the forwarder accepts letters, digits and underscores in the category name. It also accepts hyphens, dots and colons in the subcategory name, for example `BI-IPS`. The forwarder rejects a key with another character and logs `Rejected invalid S3 key`.
+
 #### AWS infrastructure logs (AWSLogs)
 
-In addition to SAP application logs, the source CLZ bucket delivers AWS infrastructure logs under the standard `AWSLogs/` prefix. The forwarder passes these logs through without category filtering. It stores them under `<DEST_PREFIX>/AWSLogs/` in the destination bucket.
+In addition to SAP application logs, the SAP LogServ Amazon S3 bucket delivers AWS infrastructure logs under the standard `AWSLogs/` prefix. The forwarder passes these logs through without category filtering. It stores them under `<DEST_PREFIX>AWSLogs/` in the destination bucket. `<DEST_PREFIX>` is the value of the `DestPrefix` parameter. The default is `logserv/`.
 
 The following table lists the log types:
 
@@ -62,11 +64,11 @@ The following table lists the log types:
 | Elastic Load Balancing (ELB) Access Logs | `AWSLogs/<account-id>/elasticloadbalancing/<region>/<year>/<month>/<day>/` | Plain text (space-delimited) |
 | AWS Web Application Firewall (WAF) Logs | `AWSLogs/<account-id>/WAFLogs/<region>/<waf-acl-name>/<year>/<month>/<day>/<hour>/<min>/` | JSON |
 
-These logs originate from the RISE with SAP managed account. They give network, load balancer, and web application firewall visibility for the SAP landscape infrastructure.
+These logs originate from the SAP managed account. They give network, load balancer, and web application firewall visibility for the SAP landscape infrastructure.
 
 #### SAP-managed firewall logs (fwaas)
 
-The source CLZ bucket can also deliver SAP-managed firewall (FWaaS) logs under the `fwaas/` prefix. Like `AWSLogs/`, these logs pass through without category filtering. The forwarder decompresses them and stores them under `<DEST_PREFIX>/fwaas/` in the destination bucket.
+The SAP LogServ Amazon S3 bucket can also deliver SAP-managed firewall (FWaaS) logs under the `fwaas/` prefix. Like `AWSLogs/`, these logs pass through without category filtering. The forwarder decompresses them and stores them under `<DEST_PREFIX>fwaas/` in the destination bucket.
 
 The following table lists the log type:
 
@@ -74,9 +76,9 @@ The following table lists the log type:
 |----------|----------------|--------|
 | SAP-managed firewall (FWaaS) logs | `fwaas/<subcategory>/<hec-id>/<year>/<month>/<day>/fwaas-<id>.json.gz` | JSON (gzip-compressed) |
 
-For example, the forwarder writes the source key `fwaas/<subcategory>/<hec-id>/<year>/<month>/<day>/fwaas-<id>.json.gz` to `logserv/fwaas/<subcategory>/<hec-id>/<year>/<month>/<day>/fwaas-<id>.json`.
+For example, with the default `DestPrefix`, the forwarder writes the source key `fwaas/<subcategory>/<hec-id>/<year>/<month>/<day>/fwaas-<id>.json.gz` to `logserv/fwaas/<subcategory>/<hec-id>/<year>/<month>/<day>/fwaas-<id>.json`.
 
-> **Note:** The forwarder only sees fwaas objects when the S3 event notifications of the source bucket publish the `fwaas/` prefix to the source SQS queue. If no fwaas files arrive even though the objects exist in the bucket, ask SAP to include `fwaas/` in the notification configuration of the bucket.
+> **Note:** The forwarder sees fwaas objects only when the bucket notifications publish the `fwaas/` prefix to the SAP LogServ Amazon SQS queue. If no fwaas files arrive even though the objects exist in the bucket, ask SAP to include `fwaas/` in the notification configuration of the bucket.
 
 ### Log file format
 
@@ -98,48 +100,50 @@ The **`_raw` field** contains the original log line content exactly as the sourc
 
 ## Architecture
 
-The following figure shows how a log file moves from the SAP managed account to the destination bucket in your account.
+The following figure shows how a log file moves from the SAP managed account to the destination bucket in the Staging account.
 
 Figure 1: SAP LogServ log forwarder architecture
 
-![Architecture diagram of an AWS Lambda function that copies SAP LogServ log files to a destination bucket in your account](architecture.png)
+![Architecture diagram of a Lambda function that copies SAP LogServ logs to a destination bucket in the Staging account](architecture.png)
 
-The figure shows one Region with two accounts. In the SAP managed account, the SAP LogServ Amazon S3 bucket sends an event to the SAP LogServ Amazon SQS queue. In your account, shown as the Staging account, the SAP LogServ Log Forwarder AWS Lambda function pulls the event from the queue. The function reads the log file from the SAP LogServ bucket and copies the decompressed result to the destination bucket. Amazon CloudWatch monitors the function. The CloudWatch alarms and the function logs are in the Staging account. The figure shows Amazon CloudWatch at Region level.
+The figure shows one Region with two accounts. In the SAP managed account, the SAP LogServ Amazon S3 bucket sends an event to the SAP LogServ Amazon SQS queue. In the Staging account, the SAP LogServ Log Forwarder AWS Lambda function pulls the event from the queue. The function reads the log file from the SAP LogServ bucket and copies the decompressed result to the destination bucket. Amazon CloudWatch monitors the function. The CloudWatch alarms and the function logs are in the Staging account. The figure shows Amazon CloudWatch at Region level.
 
-SAP LogServ collects logs in the Data Landing Zone of the RISE with SAP managed account. The logs arrive as `json.gz` files in the CLZ S3 bucket. The bucket publishes an S3 event notification to the SQS queue for each new object.
+SAP LogServ collects logs in the Data Landing Zone of the SAP managed account. The logs arrive as `json.gz` files in the SAP LogServ Amazon S3 bucket. The bucket publishes an S3 event notification to the SAP LogServ Amazon SQS queue for each new object.
 
 The flow has the following steps:
 
-1. The SQS event source mapping delivers the S3 event notification from the SAP queue to the Lambda function in your account.
-2. The function validates the S3 key, checks the file size limit and reads the compressed file from the CLZ bucket across accounts.
+1. The SQS event source mapping delivers the S3 event notification from the SAP LogServ Amazon SQS queue to the Lambda function in the Staging account.
+2. The function validates the S3 key, checks the file size limit and reads the compressed file from the SAP LogServ Amazon S3 bucket across accounts.
 3. The function decompresses the file as a stream with a size cap and applies the category and subcategory filters.
 4. The function writes the decompressed `.json` object to the destination bucket. The key depends on the source prefix:
-   - `logserv/` objects keep their key: `logserv/<category>/<subcategory>/<year>/<month>/<day>/<filename>.json`.
-   - `AWSLogs/` objects get the destination prefix: `<DEST_PREFIX>AWSLogs/<path>/<filename>.json`.
-   - `fwaas/` objects get the destination prefix: `<DEST_PREFIX>fwaas/<path>/<filename>.json`.
-5. The function returns the messages that it cannot process to the source queue as batch item failures. It sends logs and the optional EMF metrics to CloudWatch.
-6. Downstream consumers that you list in `AllowedPrincipalArns` read the destination bucket. The figure does not show them.
+   - `logserv/` objects get the destination prefix unless the key already starts with it. With the default `DestPrefix`, the key is `logserv/<category>/<subcategory>/<year>/<month>/<day>/<filename>.json`.
+   - `AWSLogs/` objects get the destination prefix: `<DEST_PREFIX>AWSLogs/<path>/<filename>.json`. With the default `DestPrefix`, the key starts with `logserv/AWSLogs/`.
+   - `fwaas/` objects get the destination prefix: `<DEST_PREFIX>fwaas/<path>/<filename>.json`. With the default `DestPrefix`, the key starts with `logserv/fwaas/`.
+5. The function returns the messages that it cannot process to the SAP LogServ Amazon SQS queue as batch item failures. It sends logs and the optional EMF metrics to CloudWatch.
+6. The CloudWatch Ingestion connector in the Ingestion account reads the destination bucket through a reader role in the Staging account. The figure does not show this step.
 
 The stack in `template.yaml` creates the resources in the following table:
 
 | Resource | Details |
 |----------|---------|
 | Lambda function | Runtime Python 3.12, 512 MB of memory, 300-second timeout, reserved concurrency set by `ReservedConcurrency` |
-| IAM execution role | Read access to the source bucket, write access to the destination bucket, scoped permissions on the source SQS queue and the DLQ |
+| IAM execution role | Read access to the SAP LogServ Amazon S3 bucket, write access to the destination bucket, scoped permissions on the SAP LogServ Amazon SQS queue and the DLQ |
 | SQS event source mapping | Created when `EnableSQSTrigger` is `true`. Uses `BatchSize`, `BatchWindow` and `ReportBatchItemFailures` |
-| Destination S3 bucket and bucket policy | Created when `CreateDestBucket` is `true`. The stack keeps the bucket when you delete the stack |
+| Destination bucket and bucket policy | Created when `CreateDestBucket` is `true`. The stack keeps the bucket when you delete the stack |
 | Dead-Letter Queue (DLQ) | Amazon SQS queue with 14-day message retention and SQS-managed encryption. The function uses it as its dead-letter queue for asynchronous invocations. The SQS event source mapping does not send messages to it |
 | Amazon CloudWatch alarms | Three alarms for the DLQ, Lambda errors and Lambda throttles |
 
-## Repository layout
+## Folder layout
 
-The repository is one AWS Serverless Application Model (AWS SAM) application. It has the following files:
+The folder is one AWS Serverless Application Model (AWS SAM) application. It has the following files:
 
 ```text
 README.md                                     this guide
 AGENTS.md                                     guidance for an AI agent that works in the repository
 SKILLS.md                                     domain knowledge for an AI agent
 LICENSE                                       MIT-0 license
+.gitignore                                    files that Git ignores, such as local deployment settings
+.gitattributes                                line ending rules for text files
 architecture.png                              architecture diagram
 architecture.drawio                           editable source of the architecture diagram
 architecture.svg                              architecture diagram in SVG format
@@ -148,6 +152,7 @@ template.yaml                                 AWS SAM template: parameters, IAM 
 deploy.sh                                     deployment script that detects a first deployment
 samconfig.toml                                default AWS SAM build and deploy settings with blank values
 lambda/aws_sap_logserv_forwarder/             Lambda function source (lambda_function.py)
+tests/                                        unit tests (run: python -m unittest discover -s tests)
 ```
 
 ## Prerequisites
@@ -155,8 +160,8 @@ lambda/aws_sap_logserv_forwarder/             Lambda function source (lambda_fun
 Before you deploy, make sure that you have the following:
 
 - The [AWS SAM CLI](https://docs.aws.amazon.com/serverless-application-model/latest/developerguide/install-sam-cli.html) is installed.
-- The [AWS Command Line Interface (AWS CLI) credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html) are configured for the target account.
-- Cross-account Amazon SQS and Amazon S3 access is configured for the target account. Request the access with the [SAP ECS Service Request "Manage security LogServ"](https://me.sap.com/servicessupport/myservices).
+- The [AWS Command Line Interface (AWS CLI) credentials](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html) are configured for the Staging account.
+- Cross-account Amazon SQS and Amazon S3 access is configured for the Staging account. Request the access with the [SAP ECS Service Request "Manage security LogServ"](https://me.sap.com/servicessupport/myservices).
 
 ### Information required from SAP
 
@@ -164,10 +169,10 @@ SAP provides the details in the following table when LogServ is enabled on the R
 
 | Detail | Example | Description |
 |--------|---------|-------------|
-| Source S3 Bucket | `sap-hec-clz-111122223333-us-east-1-hec99-xyz` | The CLZ bucket where LogServ writes logs |
-| SQS Queue Name | `sap-hec-clz-111122223333-us-east-1-hec99-xyz-queue` | Notification queue for new log files |
+| SAP LogServ Amazon S3 bucket | `sap-hec-clz-222233334444-us-east-1-hec99-xyz` | The bucket where LogServ writes logs |
+| SAP LogServ Amazon SQS queue name | `sap-hec-clz-222233334444-us-east-1-hec99-xyz-queue` | Notification queue for new log files |
 
-The SAP account ID is part of the bucket and queue name (for example `111122223333`). Provide this ID as the `SourceAwsAccountId` parameter. The template constructs the Amazon SQS ARN automatically from the queue name, the account ID and the deployment Region.
+The SAP managed account ID is part of the bucket and queue name. Provide this ID as the `SourceAwsAccountId` parameter. The template constructs the Amazon SQS ARN automatically from the queue name, the account ID and the deployment Region.
 
 ## Deployment
 
@@ -255,15 +260,15 @@ The following table lists the parameters of the template:
 | Parameter | Required | Default | Description |
 |-----------|----------|---------|-------------|
 | `Environment` | No | *(blank)* | Environment suffix appended to resource names (for example `dev` or `prod`). Leave blank for no suffix. |
-| `DestBucketName` | **Yes** | | Destination S3 bucket name for processed logs. |
-| `SourceBucketName` | **Yes** | | Source S3 bucket name (the CLZ source bucket). Also acts as an allowlist: events naming a different bucket are rejected before the object is read. You can permit additional buckets with the `SOURCE_BUCKET_ALLOWLIST` environment variable. |
-| `SourceSqsQueueName` | **Yes** | | SQS queue name (as provided by SAP). The full ARN is constructed automatically using this name, the `SourceAwsAccountId`, and the deployment Region. Example: `sap-hec-clz-111122223333-us-east-1-hec99-xyz-queue` |
-| `SourceAwsAccountId` | **Yes** | | AWS account ID of the RISE with SAP managed account that owns the source SQS queue and S3 bucket. The ID is part of the bucket and queue name (for example `111122223333`). |
+| `DestBucketName` | **Yes** | | Destination bucket name for processed logs. |
+| `SourceBucketName` | **Yes** | | Name of the SAP LogServ Amazon S3 bucket. Also acts as an allowlist: events naming a different bucket are rejected before the object is read. You can permit additional buckets with the `SOURCE_BUCKET_ALLOWLIST` environment variable. |
+| `SourceSqsQueueName` | **Yes** | | Name of the SAP LogServ Amazon SQS queue (as provided by SAP). The full ARN is constructed automatically using this name, the `SourceAwsAccountId`, and the deployment Region. Example: `sap-hec-clz-222233334444-us-east-1-hec99-xyz-queue` |
+| `SourceAwsAccountId` | **Yes** | | AWS account ID of the SAP managed account that owns the SAP LogServ Amazon SQS queue and S3 bucket. The ID is part of the bucket and queue name. |
 | `IncludeCategories` | No | all | Comma-separated log categories to include. Leave blank to forward all categories (no filtering). When you specify categories, only the listed categories are forwarded. Unlisted categories are silently dropped. Options: `abap`, `dns`, `hana`, `linux`, `sap`, `scc`, `webdispatcher`, `bobj_bi`, `bobj_bods`, `bobj_sacagent`, `sybase`, `java`, `windows`. |
 | `ExcludeSubcategories` | No | *(none)* | Comma-separated subcategories to exclude (for example `audit`, `proxy` and `slapd`). |
 | `MaxFileSizeMB` | No | `50` | Maximum file size in MB to process. Enforced against the real size of the object before download. The forwarder skips files that exceed the limit and logs a warning. The value must be less than ~400 MB because of the Lambda memory constraints (512 MB allocated). Recommended: 50. |
-| `DestPrefix` | No | `logserv/` | S3 key prefix for objects written to the destination bucket. |
-| `Decompress` | No | `true` | Decompress `.gz` files before storing in destination. |
+| `DestPrefix` | No | `logserv/` | S3 key prefix for all objects (`logserv/`, `AWSLogs/` and `fwaas/` keys) in the destination bucket. |
+| `Decompress` | No | `true` | Decompress `.gz` files before storing in destination. With `false`, the forwarder stores `.json.gz` objects. The CloudWatch Ingestion connector reads them as gzip files. The function logs a warning at start when the value is `false`. |
 | `LogLevel` | No | `INFO` | Lambda logging level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
 | `ForwardAWSLogs` | No | `true` | Forward AWS infrastructure logs (VPC Flow Logs, ELB Access Logs, WAF Logs) from the `AWSLogs/` prefix. Set to `false` to skip. |
 | `ForwardFwaasLogs` | No | `true` | Forward SAP-managed firewall (FWaaS) logs from the `fwaas/` prefix, written to `<DEST_PREFIX>fwaas/...`. Set to `false` to skip. |
@@ -273,7 +278,8 @@ The following table lists the parameters of the template:
 | `CreateDestBucket` | No | `true` | Set to `false` if the destination bucket already exists. |
 | `EmitMetrics` | No | `false` | Enable CloudWatch EMF custom metrics. Adds ~$15 to $20/month in CloudWatch costs (see [Cost estimate](#cost-estimate)). |
 | `RetentionDays` | No | `365` | S3 lifecycle expiration in days for the destination bucket. Minimum: 1. LogServ source retention is 365 days. A shorter setting means that you cannot re-forward logs from the source after the local copies expire. |
-| `AllowedPrincipalArns` | No | *(blank)* | Comma-separated IAM role/user ARNs granted read access to the destination bucket. Use specific ARNs (for example `arn:aws:iam::111122223333:role/MyAnalyticsRole`) for least-privilege cross-account access. |
+| `NoncurrentVersionRetentionDays` | No | `30` | Days after which S3 deletes noncurrent object versions of the destination bucket. Minimum: 1. |
+| `AllowedPrincipalArns` | No | *(blank)* | Comma-separated IAM role/user ARNs granted read access to the destination bucket. Use specific ARNs (for example `arn:aws:iam::444455556666:role/MyAnalyticsRole`) for least-privilege cross-account access. The read scope is `DestPrefix`. |
 | `EnableSQSTrigger` | No | `true` | Whether to create the SQS event source mapping. Set to `false` on the **first deployment** to a new account, then immediately redeploy with `true`. See [Deploy to a new account in two steps](#deploy-to-a-new-account-in-two-steps). For all later updates, leave this set to `true`. |
 | `AlarmNotificationTopicArn` | No | *(blank)* | Amazon Simple Notification Service (Amazon SNS) topic ARN for CloudWatch alarm notifications (DLQ, errors, throttles). Leave blank to disable notifications. |
 | `AccessLogBucketName` | No | *(blank)* | S3 bucket name for server access logging on the destination bucket. Leave blank to disable. See [Enable S3 access logging](#enable-s3-access-logging). |
@@ -304,7 +310,15 @@ The forwarder applies the filters to the S3 key path structure `logserv/<categor
 
 ### Read the output with the CloudWatch Ingestion connector
 
-The AWS SAP LogServ CloudWatch Ingestion connector reads the forwarder output when you set its `SourcePrefix` parameter to the `DestPrefix` value without the trailing slash. For the default `logserv/`, set `SourcePrefix` to `logserv`.
+The CloudWatch Ingestion connector reads the forwarder output when you set its `SourcePrefix` parameter to the `DestPrefix` value without the trailing slash. For the default `logserv/`, set `SourcePrefix` to `logserv`. The forwarder applies `DestPrefix` to every key, so the same rule holds for a custom prefix.
+
+The connector runs in the Ingestion account. It reads the destination bucket through a reader role in the Staging account. The role allows `s3:ListBucket` and `s3:GetObject` on the bucket and trusts the instance role of the connector. Set the ARN of the role in `source.role_arn` of the connector. Use `AllowedPrincipalArns` for readers in other accounts that do not assume a role, for example an analytics role.
+
+Next step: set the following values in the [CloudWatch Ingestion connector](../aws-sap-logserv-cloudwatch-ingestion/README.md):
+
+- `SourceBucketName`: the `DestBucketNameOutput` value, or your bucket name when `CreateDestBucket` is `false`.
+- `SourceRegion`: the Region of the destination bucket.
+- `SourcePrefix`: `logserv`.
 
 ### Set environment variables that are not parameters
 
@@ -312,8 +326,8 @@ The Lambda function reads the environment variables in the following table. The 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MAX_DECOMPRESSED_SIZE_MB` | `500` (10× `MaxFileSizeMB`) | Maximum allowed decompressed file size in MB. The forwarder skips files that exceed this size as potential decompression bombs. |
-| `SOURCE_BUCKET_ALLOWLIST` | *(blank)* | Comma-separated source buckets allowed in addition to `SourceBucketName`. Use it when a single deployment reads from more than one CLZ bucket. |
+| `MAX_DECOMPRESSED_SIZE_MB` | `150` (the smaller of 10× `MaxFileSizeMB` and 150) | Maximum allowed decompressed file size in MB. The forwarder skips files that exceed this size as potential decompression bombs. The function holds the compressed data, the decompressed data and one copy of it in memory. With 512 MB of memory, keep `MaxFileSizeMB` plus twice this value under about 400. The function logs a warning at start when the limits are too high. |
+| `SOURCE_BUCKET_ALLOWLIST` | *(blank)* | Comma-separated source buckets allowed in addition to `SourceBucketName`. Use it when a single deployment reads from more than one SAP LogServ Amazon S3 bucket. |
 | `SKIP_IF_EXISTS` | `true` | Use a conditional PUT (`IfNoneMatch="*"`) so that each key is written at most once, for idempotency on SQS redelivery. Set to `false` to always overwrite. |
 
 ### Enable S3 access logging
@@ -353,7 +367,7 @@ Add the following bucket policy to the logging bucket:
       "Resource": "arn:aws:s3:::amzn-s3-demo-logging-bucket/*",
       "Condition": {
         "StringEquals": {
-          "aws:SourceAccount": "111122223333"
+          "aws:SourceAccount": "777788889999"
         }
       }
     }
@@ -361,7 +375,7 @@ Add the following bucket policy to the logging bucket:
 }
 ```
 
-Replace `111122223333` with the ID of your account.
+Replace `777788889999` with the ID of your Staging account.
 
 #### Step 3: Deploy with access logging enabled
 
@@ -386,7 +400,7 @@ After a deployment, use the following checks to confirm that the forwarder works
      --query "Stacks[0].StackStatus" --output text
    ```
 
-2. Check that the SQS event source mapping exists and is enabled. The expected state is `Enabled`, with the ARN of the SAP source queue. After step 1 of a first deployment, the mapping does not exist yet:
+2. Check that the SQS event source mapping exists and is enabled. The expected state is `Enabled`, with the ARN of the SAP LogServ Amazon SQS queue. After step 1 of a first deployment, the mapping does not exist yet:
 
    ```bash
    aws lambda list-event-source-mappings --function-name aws-sap-logserv-forwarder --region <region> --profile <aws-profile> \
@@ -430,7 +444,7 @@ The stack has the outputs in the following table:
 | `DestBucketNameOutput` | Name of the destination bucket. Present only when the stack creates the bucket |
 | `DLQUrl` | URL of the DLQ |
 | `DLQArn` | ARN of the DLQ |
-| `SourceSqsArn` | ARN of the source SQS queue, constructed from the queue name, the SAP account ID and the Region |
+| `SourceSqsArn` | ARN of the SAP LogServ Amazon SQS queue, constructed from the queue name, the SAP managed account ID and the Region |
 
 ## Operate
 
@@ -486,19 +500,19 @@ The following entries describe problems that the template, the function logs and
 
 ### No fwaas files arrive
 
-**Symptom**: The objects exist in the source bucket under `fwaas/`, but the destination bucket has no objects under `logserv/fwaas/`.
+**Symptom**: The objects exist in the SAP LogServ Amazon S3 bucket under `fwaas/`, but the destination bucket has no objects under `logserv/fwaas/`.
 
-**Cause**: The S3 event notifications of the source bucket do not publish the `fwaas/` prefix to the source SQS queue. `ForwardFwaasLogs` can also be `false`.
+**Cause**: The S3 event notifications of the SAP LogServ Amazon S3 bucket do not publish the `fwaas/` prefix to the SAP LogServ Amazon SQS queue. `ForwardFwaasLogs` can also be `false`.
 
 **Fix**: Ask SAP to include `fwaas/` in the notification configuration of the bucket. Check that `ForwardFwaasLogs` is `true`.
 
 **Verification**: New objects appear under `logserv/fwaas/` in the destination bucket.
 
-### A file in the source bucket is not forwarded
+### A file in the SAP LogServ Amazon S3 bucket is not forwarded
 
-**Symptom**: A log file exists in the source bucket, but the destination bucket does not have it.
+**Symptom**: A log file exists in the SAP LogServ Amazon S3 bucket, but the destination bucket does not have it.
 
-**Cause**: A filter excludes the file. `IncludeCategories` drops unlisted categories silently, and `ExcludeSubcategories` skips the listed subcategories. `ForwardAWSLogs` or `ForwardFwaasLogs` set to `false` skips the `AWSLogs/` or `fwaas/` prefix. A key that does not match the expected path patterns is also rejected and logged as `Rejected invalid S3 key`.
+**Cause**: A filter excludes the file. `IncludeCategories` drops unlisted categories silently, and `ExcludeSubcategories` skips the listed subcategories. `ForwardAWSLogs` or `ForwardFwaasLogs` set to `false` skips the `AWSLogs/` or `fwaas/` prefix. A key that does not match the expected path patterns is also rejected and logged as `Rejected invalid S3 key`. The category accepts letters, digits and underscores. The subcategory also accepts hyphens, dots and colons, for example `BI-IPS`.
 
 **Fix**: Compare the parameter values with the category names in [Log categories and data sources](#log-categories-and-data-sources). Correct the values and deploy again.
 
@@ -518,7 +532,7 @@ The following entries describe problems that the template, the function logs and
 
 **Symptom**: The function logs show `Decompression bomb detected - file skipped`, and the error name is `DecompressionBombError`.
 
-**Cause**: The decompressed size exceeds `MAX_DECOMPRESSED_SIZE_MB` (default 500 MB, which is 10× `MaxFileSizeMB`).
+**Cause**: The decompressed size exceeds `MAX_DECOMPRESSED_SIZE_MB` (default 150 MB, or 10× `MaxFileSizeMB` when that is smaller).
 
 **Fix**: Confirm that the file is valid. If the file is valid and larger than the limit, increase the `MAX_DECOMPRESSED_SIZE_MB` environment variable of the function.
 
@@ -530,7 +544,7 @@ The following entries describe problems that the template, the function logs and
 
 **Cause**: The bucket in the S3 event is not `SourceBucketName` and is not in `SOURCE_BUCKET_ALLOWLIST`.
 
-**Fix**: Correct `SourceBucketName`. If one deployment reads from more than one CLZ bucket, add the other buckets to `SOURCE_BUCKET_ALLOWLIST`.
+**Fix**: Correct `SourceBucketName`. If one deployment reads from more than one SAP LogServ Amazon S3 bucket, add the other buckets to `SOURCE_BUCKET_ALLOWLIST`.
 
 **Verification**: The next event from the bucket produces an object in the destination bucket and no rejection entry.
 
@@ -540,7 +554,7 @@ The following entries describe problems that the template, the function logs and
 
 **Cause**: Neither `SOURCE_BUCKET_NAME` nor `SOURCE_BUCKET_ALLOWLIST` is set. The function then reads from any bucket that an event names.
 
-**Fix**: Set `SourceBucketName` to the CLZ bucket and deploy again.
+**Fix**: Set `SourceBucketName` to the SAP LogServ Amazon S3 bucket and deploy again.
 
 **Verification**: After the next cold start, the function logs show no pinning warning.
 
@@ -574,7 +588,7 @@ The forwarder follows these design decisions:
 
 3. **arm64 and Python 3.12**: Better price/performance than x86_64 and Python 3.9.
 
-4. **512 MB memory**: Compressed files can expand significantly. Audit logs can be 20 MB or more compressed. 512 MB provides headroom for decompression.
+4. **512 MB memory**: Compressed files can expand significantly. Audit logs can be 20 MB or more compressed. 512 MB provides headroom for decompression. The function holds the compressed data, the decompressed data and a copy of it in memory. The default decompressed limit is therefore 150 MB.
 
 5. **Reserved concurrency of 50**: This value prevents runaway scaling while the function handles burst loads. The SQS integration automatically scales Lambda invocations up to this limit.
 
@@ -584,7 +598,7 @@ The forwarder follows these design decisions:
 
 8. **Amazon CloudWatch alarms**: The stack monitors DLQ depth, errors, and throttles. When you provide `AlarmNotificationTopicArn`, all alarms send notifications (Alarm, OK, and InsufficientData state changes) to the specified Amazon SNS topic.
 
-9. **Streaming decompression with size limit**: This design prevents decompression bomb attacks. The function decompresses files in 64 KB chunks with a configurable ceiling (`MAX_DECOMPRESSED_SIZE_MB`, default 500 MB). It rejects files that exceed the limit with a `DecompressionBombError`.
+9. **Streaming decompression with size limit**: This design prevents decompression bomb attacks. The function decompresses files in 64 KB chunks with a configurable ceiling (`MAX_DECOMPRESSED_SIZE_MB`, default 150 MB). It rejects files that exceed the limit with a `DecompressionBombError`.
 
 10. **S3 key path validation**: The function validates all incoming S3 keys against the expected LogServ path patterns (`logserv/<category>/<subcategory>/...`, `AWSLogs/<account-id>/...` or `fwaas/<subcategory>/...`). It rejects keys that contain path traversal sequences (`../`), backslashes, or control characters before it makes any S3 API call.
 
@@ -618,7 +632,7 @@ The following controls validate the input:
 | **Strict message parsing** | The function accepts only the standard S3 event notification format. It does not process arbitrary JSON payloads. Messages must contain valid `Records[].s3.bucket.name` and `Records[].s3.object.key` structures. |
 | **Source bucket pinning** | The function checks the bucket in the S3 event against an allowlist (`SOURCE_BUCKET_NAME` plus `SOURCE_BUCKET_ALLOWLIST`) before it reads the object. It rejects events that name any other bucket. The check is disabled if the allowlist is empty (the function logs a warning at cold start). |
 | **File size limit** | The function rejects files that exceed `MaxFileSizeMB` (default 50 MB). It enforces the limit against the real `ContentLength` of the object before it reads the body into memory. The size that the event reports is only an advisory pre-filter. |
-| **Decompression bomb protection** | Streaming decompression aborts if the output exceeds `MAX_DECOMPRESSED_SIZE_MB` (default: 10× `MaxFileSizeMB` = 500 MB). This control prevents a small malicious `.gz` file from exhausting Lambda memory. |
+| **Decompression bomb protection** | Streaming decompression aborts if the output exceeds `MAX_DECOMPRESSED_SIZE_MB` (default: 150 MB, or 10× `MaxFileSizeMB` when that is smaller). This control prevents a small malicious `.gz` file from exhausting Lambda memory. |
 | **Fail on undecompressable input** | The function treats a file that signals gzip but fails to decompress as a permanent failure. It logs the file and skips it. It does not store the file as is under a `.json` name, and it does not return the message to the queue. |
 | **Log sanitization** | The function escapes untrusted values (S3 keys, bucket names, exception strings, message IDs, parsed body keys) before logging. Control characters or newlines cannot forge CloudWatch log lines. |
 
@@ -689,18 +703,18 @@ By default, the forwarder Lambda function is **not** attached to a VPC. The temp
 Attach the function to a VPC only if your security posture requires AWS API traffic to stay on private networking. If you do, you must also do the following:
 
 - Add a `VpcConfig` (subnets and a security group) to the `LogForwarderFunction` resource.
-- Provide an **Amazon S3 gateway VPC endpoint** and an **Amazon SQS interface VPC endpoint** in those subnets. The function can then reach the source queue and both buckets without internet egress.
+- Provide an **Amazon S3 gateway VPC endpoint** and an **Amazon SQS interface VPC endpoint** in those subnets. The function can then reach the SAP LogServ Amazon SQS queue and both buckets without internet egress.
 - Make sure that the subnets have enough free IP addresses for the peak concurrency of the function.
 
 The reference template does not configure any of this.
 
 ### Configure cross-account access
 
-The source S3 bucket (`sap-hec-clz-*`) has a bucket policy that grants the target account read access.
+The SAP LogServ Amazon S3 bucket (`sap-hec-clz-*`) has a bucket policy that grants the Staging account read access.
 
-The SQS queue policy grants the target account receive, delete and get-attributes permissions.
+The SAP LogServ Amazon SQS queue policy grants the Staging account receive, delete and get-attributes permissions.
 
-The destination bucket can grant read access to specific IAM principals in other accounts through the `AllowedPrincipalArns` parameter. The access has the following properties:
+The destination bucket can grant read access to specific IAM principals in other accounts through the `AllowedPrincipalArns` parameter. The connector reads the bucket through a reader role in the Staging account, and that role needs no entry in this parameter. The access has the following properties:
 
 - It is scoped to specific IAM role and user ARNs (not account-root).
 - It is restricted to the `DestPrefix` path only.
@@ -964,6 +978,8 @@ The repository has the following reference files:
 - [Deployment script](deploy.sh): the script that detects a first deployment and runs the two-step deploy.
 - [Default AWS SAM settings](samconfig.toml): the build and deploy settings with blank values.
 - [Architecture diagram source](architecture.drawio): the editable source of the architecture diagram.
+- [Architecture diagram image](architecture.png): the architecture diagram in PNG format.
+- [CloudWatch Ingestion connector](../aws-sap-logserv-cloudwatch-ingestion/README.md): the next component, which reads the destination bucket and writes the records to Amazon CloudWatch Logs.
 - [AGENTS.md](AGENTS.md) and [SKILLS.md](SKILLS.md): guidance and domain knowledge for an AI agent that works in the repository.
 
 ## Notices
@@ -983,3 +999,6 @@ The following table lists the changes to this README:
 | Date | Change |
 |------|--------|
 | 2026-12-20 | Restructured to the common section order and the documentation style rules. |
+| 2026-12-21 | Aligned names, placeholder account IDs and key-prefix behavior with the other components. |
+| 2026-12-21 | Applied `DestPrefix` to all keys, allowed hyphens in subcategories, lowered the default decompressed limit to 150 MB, added `NoncurrentVersionRetentionDays` and unit tests. |
+| 2026-12-22 | Corrected the `Decompress` and connector `SourcePrefix` statements to match the code. |

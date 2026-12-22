@@ -1,6 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: MIT-0
-
+// SAP LogServ log forwarder: Staging account on the left, SAP managed account on the right.
+// Names, icons, arrow labels and colors follow the recommended deployment pattern figure.
 import { Diagram, Group, HStack, VStack, ZStack, Node, Arrow, Rect, type Figure } from "../src/engine.tsx";
 import { AmazonSimpleQueueServiceQueue, AWSLambdaLambdaFunction } from "../src/icons/resource.js";
 import { AmazonSimpleStorageService, AmazonCloudWatch } from "../src/icons/service.js";
@@ -21,8 +22,8 @@ export default (
           <HStack gap={64} align="start">
             <Group kind="account" id="accA" label="Staging account" pad={PAD}>
               <HStack gap={64} align="start">
-                {cellOf(<Node id="stg" icon={AmazonSimpleStorageService} label={"Destination bucket\n(Amazon S3)"} />)}
-                {cellOf(<Node id="fwd" icon={AWSLambdaLambdaFunction} label={"SAP LogServ\nLog Forwarder\n(AWS Lambda)"} />)}
+                <VStack gap={0}>{cellOf(<Node id="stg" icon={AmazonSimpleStorageService} label={"Destination bucket\n(Amazon S3)"} />)}{blank(W, 16)}</VStack>
+                <VStack gap={0}>{cellOf(<Node id="fwd" icon={AWSLambdaLambdaFunction} label={"SAP LogServ\nLog Forwarder"} />)}{blank(W, 16)}</VStack>
               </HStack>
             </Group>
             <Group kind="account" id="accS" label="SAP managed account" pad={PAD}>

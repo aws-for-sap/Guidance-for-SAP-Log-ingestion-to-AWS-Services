@@ -1,20 +1,22 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP LogServ CloudWatch Ingestion Solution
+# CloudWatch Ingestion connector
+
+**Version:** connector v1.2.
 
 > **Important:** This sample code is a non-production reference implementation. It is for demonstration and evaluation. It is not intended for production use without your own review, testing and security assessment. Before you use it with production workloads, review the instance role permissions, the network setup, the cross-account roles and the cost estimate. See [Notices](#notices).
 
 ## Overview
 
-SAP LogServ is an SAP Enterprise Cloud Services offering for RISE with SAP. It delivers operating system, database and SAP application logs to an Amazon Simple Storage Service (Amazon S3) bucket.
+RISE with SAP LogServ (SAP LogServ) is an SAP Enterprise Cloud Services offering. It delivers operating system, database and SAP application logs to an Amazon Simple Storage Service (Amazon S3) bucket.
 
-The connector reads those log files from Amazon S3 and writes each record to Amazon CloudWatch Logs. You can then search the logs with CloudWatch Logs Insights, create metric filters and alarms, and set retention.
+The CloudWatch Ingestion connector (the connector) reads those log files from Amazon S3 and writes each record to Amazon CloudWatch Logs. You can then search the logs with CloudWatch Logs Insights, create metric filters and alarms, and set retention.
 
 The connector has the following properties:
 
 - **One log group for each SAP system and log type.** Each record goes to `/sap-logserv/<sid>/<layer>/<log-name>`, for example `/sap-logserv/prd/hana/indexserver-trace`. The log stream is the host name of the record.
-- **Many file types.** The connector reads LogServ NDJSON files (`.json`), CSV files (`.csv`) and uncompressed AWS service logs (`.log`).
+- **Many file types.** The connector reads LogServ NDJSON files (`.json`), CSV files (`.csv`) and uncompressed AWS service logs (`.log`). It also reads these files with a `.gz` ending (gzip), for example the `.json.gz` files that the forwarder writes with `Decompress` set to `false`.
 - **Incremental runs.** A cursor in an S3 workspace bucket records progress, so each run processes only new files.
 - **Saved progress.** The connector saves the cursor about every 60 seconds. After a stop, the next run continues from the last saved point.
 - **No overlapping runs.** A lock object in the workspace bucket stops two runs from processing the same source at the same time.
@@ -23,30 +25,32 @@ The connector has the following properties:
 
 The connector is one Python codebase. The AWS CloudFormation template in this repository deploys it on one Amazon Elastic Compute Cloud (Amazon EC2) instance. Cron runs the connector every 15 minutes. The same code runs on any host with Python 3.11 or later, and in an AWS Lambda function or a container that you build.
 
-This repository is part of [Guidance for SAP Log ingestion to AWS Services](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services). To copy LogServ files to an S3 bucket in your own account first, see the [AWS SAP LogServ Log Forwarder](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-logserv-forwarder).
+This repository is part of [Guidance for SAP Log ingestion to AWS Services](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services). In the recommended deployment pattern, the [SAP LogServ Log Forwarder](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-logserv-forwarder) first copies the LogServ files to a Destination bucket in a Staging account. The connector reads the files from that bucket.
 
-The [AWS SAP AI Log Analyst](../aws-sap-ai-log-analyst/README.md) can analyze these log groups. Use the log group pattern `/sap-logserv/*`.
+The [SAP AI Log Analyst](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst) can analyze these log groups. Use the log group pattern `/sap-logserv/*`.
 
 ## Architecture
 
 The following diagram shows the connector, the AWS services that it uses, and the data flow.
 
-Figure 1: SAP LogServ CloudWatch ingestion architecture and data flow
+Figure 1: CloudWatch Ingestion connector architecture and data flow
 
-![Architecture diagram of an Amazon EC2 connector that reads SAP LogServ files and writes them to Amazon CloudWatch Logs](images/logserv-cloudwatch-ingestion-architecture.png)
+![Architecture diagram of the CloudWatch Ingestion connector that reads a Destination bucket and writes to CloudWatch Logs](images/logserv-cloudwatch-ingestion-architecture.png)
 
-SAP LogServ delivers the log files to an S3 bucket in the RISE with SAP managed account. The connector runs in a private subnet of a new Amazon Virtual Private Cloud (Amazon VPC) in your account. The figure shows the case with one customer account and one AWS Region. SAP manages the SAP LogServ Data Landing Zone (DLZ), so the figure shows it outside your account. The editable source of the figure is [`images/logserv-cloudwatch-ingestion-architecture.drawio`](images/logserv-cloudwatch-ingestion-architecture.drawio). The same folder has an SVG copy and the TSX scene that draws the figure.
+The SAP LogServ Log Forwarder in the Staging account copies the log files from the SAP managed account to the Destination bucket. The connector runs in a private subnet of a new Amazon Virtual Private Cloud (Amazon VPC) in the Ingestion account. It reads the Destination bucket. It does not read the SAP managed account. The figure shows one Region, the Ingestion account, and the Staging account with the Destination bucket. It does not show the forwarder or the SAP managed account. The editable source of the figure is [`images/logserv-cloudwatch-ingestion-architecture.drawio`](images/logserv-cloudwatch-ingestion-architecture.drawio). The same folder has an SVG copy and the TSX scene that draws the figure.
 
 The diagram shows the following flow:
 
-1. The SAP LogServ Data Landing Zone (DLZ) feeds the LogServ S3 bucket, the Customer Landing Zone (CLZ), in the RISE with SAP managed account.
+1. The SAP LogServ Log Forwarder in the Staging account copies the log files from the SAP managed account to the Destination bucket. The figure does not show this step.
 2. Every 15 minutes, cron starts the connector on the EC2 instance in the private subnet.
-3. The connector lists and reads the LogServ files (`s3:ListBucket`, `s3:GetObject`) through the S3 gateway endpoint.
+3. The connector assumes a reader role in the Staging account. It lists and reads the files in the Destination bucket (`s3:ListBucket`, `s3:GetObject`) through the S3 gateway endpoint.
 4. The connector reads and writes its state (cursor, lock and run logs) in the workspace S3 bucket, through the same endpoint.
 5. The connector sends the records to CloudWatch Logs (`PutLogEvents`) over HTTPS, through the NAT gateway and the internet gateway.
-6. Administrators open a session on the instance with AWS Systems Manager Session Manager. The instance has no inbound rules.
+6. Administrators open a session on the instance with AWS Systems Manager Session Manager. The SSM agent opens the session outbound through the NAT gateway. The instance has no inbound rules.
 
 The S3 gateway endpoint reaches only buckets in its own AWS Region. A source bucket in another Region is read through the NAT gateway. The source bucket and the log groups can also be in other accounts. For this setup, see [Configure cross-account access](#configure-cross-account-access).
+
+The source bucket is the bucket that the connector reads, and `SourceBucketName` sets it. Set it to the Destination bucket. You can also set it to the SAP LogServ bucket in the SAP managed account, if SAP gives your account read access. Use this option only when you do not use the forwarder.
 
 The CloudFormation stack creates the resources in the following table.
 
@@ -57,6 +61,8 @@ The CloudFormation stack creates the resources in the following table.
 | Software | Python virtual environment in `/opt/logserv-cw-connector`, cron service, app user `sap-logserv-cw-conn` and a starter configuration file |
 | Workspace S3 bucket | `<account-id>-logserv-cw-connector-workspace`. Holds the cursor, lock, run logs and app package. The stack keeps it when you delete the stack |
 | IAM instance role | Reads the source bucket and prefix, reads the workspace prefix, writes the state prefixes and writes log groups under `/sap-logserv/` |
+
+The workspace bucket holds only the state of the connector. It is a different bucket from the S3 data lake that the SAP AI Log Analyst writes to. The connector does not write to the S3 data lake.
 
 The stack does not run the connector and does not create log groups. The connector creates the log groups on its first `live` run.
 
@@ -91,20 +97,29 @@ requirements.txt                                   pinned Python dependencies
 
 Before you deploy, make sure that you have the following:
 
-1. **SAP LogServ access.** Your RISE with SAP contract includes LogServ. SAP has given your AWS account read access to the LogServ bucket. You know the bucket name, key prefix and Region.
+1. **SAP LogServ files in Amazon S3.** Your RISE with SAP contract includes LogServ. The LogServ files are in an S3 bucket that your account can read. Normally this is the Destination bucket of the Log Forwarder. It can also be the LogServ bucket in the SAP managed account, if SAP gave your account read access. You know the bucket name, key prefix and Region.
 2. **An AWS account** for the connector, and an IAM identity that can create VPC, EC2, IAM, Amazon S3 and CloudFormation resources.
 3. **AWS CloudShell** in the Region where you want to deploy. Deployment steps 1 to 5 run in CloudShell. Steps 6 to 9 run on the instance.
-4. **The repository source**, as a clone or a downloaded archive.
+4. **The repository source.** Step 1 of the deployment clones it from GitHub into CloudShell.
 5. **For cross-account setups,** an administrator in each other account who can create IAM roles.
 6. **An EC2 instance type** that your Availability Zone offers. Large source files need more memory, so choose the size for your largest files.
 
 ## Deployment
 
-Deploy the connector in one account with the following steps. If the source bucket or the log groups are in another account, also do [Configure cross-account access](#configure-cross-account-access) before step 7.
+Deploy the connector in one account with the following steps. If the source bucket or the log groups are in another account, also do [Configure cross-account access](#configure-cross-account-access) before step 7. In the recommended pattern, the source bucket is in the Staging account. The cross-account steps include a stack update with `CrossAccountRoleArns`.
 
-### Step 1: Upload the template to CloudShell
+### Step 1: Get the repository into CloudShell
 
-In CloudShell, choose **Actions**, **Upload file**. Upload `deployment/logserv-cw-connector-ec2.yaml` from the repository.
+In CloudShell, clone the Guidance repository and link the connector folder to a fixed name:
+
+```bash
+cd ~
+git clone https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services.git
+ln -sfn ~/Guidance-for-SAP-Log-ingestion-to-AWS-Services/aws-sap-logserv-cloudwatch-ingestion ~/aws-sap-logserv-cloudwatch-ingestion
+ls ~/aws-sap-logserv-cloudwatch-ingestion/logserv_cw_connector.py
+```
+
+The `ls` command must show the file. The following steps use the folder `~/aws-sap-logserv-cloudwatch-ingestion`.
 
 ### Step 2: Set variables and check the instance type
 
@@ -131,7 +146,7 @@ Run the following command. It takes several minutes:
 
 ```bash
 aws cloudformation deploy \
-  --template-file logserv-cw-connector-ec2.yaml \
+  --template-file ~/aws-sap-logserv-cloudwatch-ingestion/deployment/logserv-cw-connector-ec2.yaml \
   --stack-name "$STACK" \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides SourceBucketName="$SRC_BUCKET" SourcePrefix="$SRC_PREFIX" InstanceType="$INSTANCE_TYPE"
@@ -203,7 +218,13 @@ S=$(date -u -d '-2 hour' +%Y-%m-%dT%H:%M); E=$(date -u +%Y-%m-%dT%H:%M)
 sudo -u sap-logserv-cw-conn -H bash -c "cd /opt/logserv-cw-connector && .venv/bin/python logserv_cw_connector.py --config logserv_config.yaml --start-datetime $S --end-datetime $E --mode dry-run"
 ```
 
-The output has a `Found N files` line and a table of `/sap-logserv/...` log groups. Then run the same command that cron runs. This first `live` run creates the log groups:
+The output has a `Found N files` line and a table of `/sap-logserv/...` log groups. Then run a preview on the same window. It writes nothing and shows sample events:
+
+```bash
+sudo -u sap-logserv-cw-conn -H bash -c "cd /opt/logserv-cw-connector && .venv/bin/python logserv_cw_connector.py --config logserv_config.yaml --start-datetime $S --end-datetime $E --mode preview --max-files 5"
+```
+
+Then run the same command that cron runs. This first `live` run creates the log groups:
 
 ```bash
 sudo -u sap-logserv-cw-conn env APP_DIR=/opt/logserv-cw-connector PYTHON=/opt/logserv-cw-connector/.venv/bin/python \
@@ -227,13 +248,13 @@ The `sed` command removes Windows line endings and adds a final new line. The jo
 
 ### Multi-account and multi-Region RISE landscapes
 
-A RISE with SAP landscape can have LogServ CLZ buckets in more than one AWS Region. Deploy one connector in each of those Regions, next to the [AWS SAP LogServ Log Forwarder](../aws-sap-logserv-forwarder/README.md) of that Region.
+A RISE with SAP landscape can have SAP LogServ buckets in more than one AWS Region. Deploy one connector in each of those Regions, next to the [SAP LogServ Log Forwarder](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-logserv-forwarder) of that Region.
 
 Note the following points:
 
 - The connector can read a source bucket in another Region and write log groups in another Region through roles. That traffic goes through the NAT gateway and adds data transfer charges.
 - Each connector writes to `/sap-logserv/` in its own Region. The same SID, and the `multi-sid` and `no-sid` log groups, can exist in each Region.
-- To let the [AWS SAP AI Log Analyst](../aws-sap-ai-log-analyst/README.md) read these log groups from another account, create a reader role in this account. Allow `logs:StartQuery` on `arn:aws:logs:<region>:<account>:log-group:/sap-logserv/*` and on the same ARN with `:*` at the end. Use the Region of the connector in these ARNs.
+- To let the [SAP AI Log Analyst](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst) read these log groups from another account, create a reader role in the Ingestion account. Allow `logs:StartQuery` on `arn:aws:logs:<region>:444455556666:log-group:/sap-logserv/*` and on the same ARN with `:*` at the end. Allow `logs:DescribeLogGroups` on `arn:aws:logs:<region>:444455556666:log-group:*`. Allow `logs:GetQueryResults` on `*`. Use the Region of the connector in these ARNs. Use `/sap-logserv/*` so that the `multi-sid` and `no-sid` log groups are included. The [SAP AI Log Analyst](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst) README has the full policy.
 - `CwRetentionDays` sets how far back the analyst can read. Set it to the longest look-back that you need.
 
 ## Parameters
@@ -242,7 +263,7 @@ Only `SourceBucketName` is required. The template has the parameters in the foll
 
 | Parameter | Default | Description |
 |---|---|---|
-| `SourceBucketName` | none | Existing S3 bucket that holds the LogServ files |
+| `SourceBucketName` | none | Existing S3 bucket that holds the LogServ files. Normally the Destination bucket of the Log Forwarder |
 | `SourcePrefix` | `logserv` | Key prefix of the files, with no leading or trailing slash |
 | `SourceRegion` | stack Region | Region of the source bucket |
 | `SourceDefaultHost` | blank | Log stream name for CSV records |
@@ -264,7 +285,7 @@ Only `SourceBucketName` is required. The template has the parameters in the foll
 | `AppArtifactBucket`, `AppArtifactKey` | blank | Install a connector package from this location at deploy time |
 | `CrossAccountRoleArns` | blank | Comma-separated IAM role ARNs in other accounts that the instance role can assume |
 
-If you use the AWS SAP LogServ Log Forwarder, set `SourcePrefix` to the forwarder `DestPrefix` value without the trailing slash. The forwarder default is `logserv/`, so `SourcePrefix` is `logserv`.
+If you use the SAP LogServ Log Forwarder, set `SourcePrefix` to the forwarder `DestPrefix` value without the trailing slash. The forwarder adds `DestPrefix` to every key, including `logserv/`, `AWSLogs/` and `fwaas/` keys. The default `DestPrefix` is `logserv/`, so `SourcePrefix` is `logserv`. For the custom `DestPrefix` `sap-logs/`, set `SourcePrefix` to `sap-logs`.
 
 For `AccessLogBucketName`, the bucket policy of the target bucket must allow `logging.s3.amazonaws.com` to write.
 
@@ -278,6 +299,10 @@ The stack has the outputs in the following table.
 | `ManualLiveTestCommand` | The command that cron runs |
 | `ReapplyConfigCommand` | Applies the instance configuration again. It overwrites `logserv_config.yaml` |
 | `NatPublicIp` | Egress IP address of the private subnet |
+| `VpcId`, `PrivateSubnetId` | IDs of the new VPC and the private subnet |
+| `ConfigFileOnInstance`, `BootstrapLogOnInstance` | Paths of the configuration file and of the setup log on the instance |
+
+The stack has no `InstanceRoleArn` output. To find the instance role, follow step 1 of [Configure cross-account access](#configure-cross-account-access).
 
 To list the outputs, run the following command:
 
@@ -303,7 +328,7 @@ The following example shows a configuration with one source:
 
 ```yaml
 workspace:
-  bucket: "111122223333-logserv-cw-connector-workspace"
+  bucket: "444455556666-logserv-cw-connector-workspace"
   prefix: "logserv-cw-connector"
   region: "us-east-1"
   max_failed_keys: 100
@@ -333,7 +358,7 @@ The fields have the meanings in the following table.
 | `workspace.prefix` | no | `logserv-connector` | Key prefix in the workspace bucket. The EC2 stack sets `logserv-cw-connector` |
 | `workspace.region` | yes | none | Region of the workspace bucket. Use the Region where the connector runs. The connector also uses it for AWS Security Token Service (AWS STS) calls |
 | `workspace.max_failed_keys` | no | `100` | If more files fail in one run, the connector stops the source and does not advance the cursor |
-| `workspace.max_retries` | no | `3` | Number of runs that retry a failed file before the connector skips it |
+| `workspace.max_retries` | no | `3` | Number of runs that retry a failed file before the connector skips it. A retry that fails with a temporary S3 error keeps the file for the next run. The connector drops a file only when S3 reports that it does not exist |
 | `cloudwatch.region` | yes | none | Region of the log groups |
 | `cloudwatch.role_arn` | no | blank | Role to assume to write log groups in another account |
 | `cloudwatch.retention_days` | no | `30` | A valid CloudWatch Logs retention value. `0` means the connector does not set retention |
@@ -355,7 +380,7 @@ sources:
   - bucket: "<logserv-dr-bucket>"
     prefix: "logserv"
     region: "us-east-1"
-    role_arn: "arn:aws:iam::444455556666:role/logserv-s3-reader"
+    role_arn: "arn:aws:iam::777788889999:role/logserv-s3-reader"
 ```
 
 The connector checks the whole file before it starts. It stops with a list of errors in the following cases:
@@ -382,9 +407,11 @@ Use this procedure when the source bucket or the log groups are in a different a
 
 | Account | Contains | Role |
 |---|---|---|
-| A | LogServ source bucket | `logserv-s3-reader` |
-| B | The connector and its workspace bucket | The stack instance role |
-| C (optional) | The log groups | `logserv-cw-writer` |
+| Staging account | The source bucket (normally the Destination bucket) | `logserv-s3-reader` |
+| Ingestion account | The connector and its workspace bucket | The stack instance role |
+| Log group account (optional) | The log groups | `logserv-cw-writer` |
+
+The guidance pattern has no separate log group account, because the connector writes the log groups in the Ingestion account. Use a log group account only when you want the log groups in another account.
 
 The connector uses the credentials in the following table.
 
@@ -392,15 +419,15 @@ The connector uses the credentials in the following table.
 |---|---|
 | Read the source bucket | The role in `source.role_arn`. Blank uses the instance role |
 | Write CloudWatch Logs | The role in `cloudwatch.role_arn`. Blank uses the instance role |
-| Workspace bucket | Always the instance role, in Account B |
+| Workspace bucket | Always the instance role, in the Ingestion account |
 
 The connector calls AWS STS at the regional endpoint of `workspace.region`. It renews the credentials automatically during long runs.
 
-Before you start, finish deployment steps 1 to 6 in Account B. Use the Account A bucket and prefix for `SourceBucketName` and `SourcePrefix`. Do not run the connector yet.
+Before you start, finish deployment steps 1 to 6 in the Ingestion account. Use the bucket and prefix of the Staging account for `SourceBucketName` and `SourcePrefix`. Do not run the connector yet.
 
-#### Step 1: Get the instance role ARN in Account B
+#### Step 1: Get the instance role ARN in the Ingestion account
 
-In CloudShell in Account B, run the following commands. Send the role ARN to the administrators of Accounts A and C:
+The stack has no `InstanceRoleArn` output. Read the role from the stack resource `InstanceRole`. In CloudShell in the Ingestion account, run the following commands. Send the role ARN to the administrators of the Staging account and the log group account:
 
 ```bash
 export STACK=logserv-cw-connector
@@ -409,9 +436,9 @@ ROLE_NAME=$(aws cloudformation describe-stack-resource --stack-name "$STACK" \
 aws iam get-role --role-name "$ROLE_NAME" --query Role.Arn --output text
 ```
 
-#### Step 2: Create the reader role in Account A
+#### Step 2: Create the reader role in the Staging account
 
-In CloudShell in Account A, create the role with the following commands. The trust policy allows only the exact instance role ARN:
+In CloudShell in the Staging account, create the role with the following commands. The trust policy allows only the exact instance role ARN:
 
 ```bash
 export INSTANCE_ROLE_ARN=<instance-role-arn-from-step-1>
@@ -454,9 +481,9 @@ Adapt the policy to the bucket with the following changes:
 
 As an alternative to the reader role, the bucket owner can add a bucket policy statement. The statement allows `s3:ListBucket` and `s3:GetObject` to the exact instance role ARN. Then leave `source.role_arn` blank.
 
-#### Step 3: Create the writer role in Account C (optional)
+#### Step 3: Create the writer role in the log group account (optional)
 
-In CloudShell in Account C, create the role with the following commands. Use the same `trust.json` as in step 2:
+In CloudShell in the log group account, create the role with the following commands. Use the same `trust.json` as in step 2:
 
 ```bash
 export C_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
@@ -483,11 +510,11 @@ aws iam get-role --role-name logserv-cw-writer --query Role.Arn --output text
 
 #### Step 4: Allow the instance role to assume the roles
 
-In CloudShell in Account B, update the stack with the role ARNs. The new value replaces the old value, so list every role. The other parameters keep their values, and the instance is not replaced:
+Do this step before the first run of the connector. In CloudShell in the Ingestion account, update the stack with the role ARNs. The new value replaces the old value, so list every role. The other parameters keep their values, and the instance is not replaced:
 
 ```bash
 aws cloudformation deploy \
-  --template-file logserv-cw-connector-ec2.yaml \
+  --template-file ~/aws-sap-logserv-cloudwatch-ingestion/deployment/logserv-cw-connector-ec2.yaml \
   --stack-name "$STACK" \
   --capabilities CAPABILITY_IAM \
   --parameter-overrides CrossAccountRoleArns="<reader-role-arn>,<writer-role-arn>"
@@ -495,12 +522,12 @@ aws cloudformation deploy \
 
 #### Step 5: Add the roles to the configuration
 
-On the instance, edit the configuration file as shown in [Configure](#configure). Set `role_arn` in the `source:` block, and in the `cloudwatch:` block if you use Account C. The following example shows both blocks:
+On the instance, edit the configuration file as shown in [Configure](#configure). Set `role_arn` in the `source:` block, and in the `cloudwatch:` block if you use a log group account. The following example shows both blocks:
 
 ```yaml
 cloudwatch:
   region: "us-east-1"
-  role_arn: "arn:aws:iam::444455556666:role/logserv-cw-writer"
+  role_arn: "arn:aws:iam::<log-group-account-id>:role/logserv-cw-writer"
   retention_days: 30
   retention_mode: "enforce"
 
@@ -508,7 +535,7 @@ source:
   bucket: "<logserv-bucket>"
   prefix: "logserv"
   region: "us-east-1"
-  role_arn: "arn:aws:iam::111122223333:role/logserv-s3-reader"
+  role_arn: "arn:aws:iam::777788889999:role/logserv-s3-reader"
 ```
 
 Keep `workspace.region` set to the Region of the instance.
@@ -531,7 +558,7 @@ The following notes apply to other Regions:
 
 - The source bucket and the log groups can be in any Region. Set `source.region` and `cloudwatch.region` to match.
 - A source bucket in another Region is read through the NAT gateway, which adds data transfer charges.
-- The instance role writes log groups only in the stack Region. For log groups in another Region of Account B, create a writer role in Account B.
+- The instance role writes log groups only in the stack Region. For log groups in another Region of the Ingestion account, create a writer role in the Ingestion account.
 
 ## Verify
 
@@ -555,7 +582,7 @@ The summary at the end of each run has the lines in the following table.
 |---|---|
 | `Batches failed` | Must be 0. A failed batch makes the file fail, and the next run retries it |
 | `Records written` | Events that Logs Insights can query |
-| `Records malformed` | Records with invalid JSON, missing fields or an invalid `_time` |
+| `Records malformed` | Records with invalid JSON, a line that is not a JSON object, missing fields, an invalid `_time` or a `_raw` that is not text |
 | `Unmapped groups` | Source folders that are not in the routing rules |
 | `SID fallbacks` | Records with no SAP system ID in the `source` path. The connector writes them to `/sap-logserv/no-sid/...` |
 
@@ -592,8 +619,8 @@ The command has the options in the following table.
 | Option | Default | Description |
 |---|---|---|
 | `--config PATH` | required | Path or `s3://bucket/key` URI of the configuration file |
-| `--start-datetime` | none | Start of the window in `YYYY-MM-DDTHH:MM`, inclusive. Required unless you use `--process-file` |
-| `--end-datetime` | none | End of the window in `YYYY-MM-DDTHH:MM`, exclusive. Required unless you use `--process-file` |
+| `--start-datetime` | none | Start of the window in `YYYY-MM-DDTHH:MM`, inclusive. A value with an offset, such as `+02:00`, is converted to UTC. Required unless you use `--process-file` |
+| `--end-datetime` | none | End of the window in `YYYY-MM-DDTHH:MM`, exclusive. The offset rule is the same. Required unless you use `--process-file` |
 | `--mode` | `dry-run` | `dry-run`, `preview` or `live` |
 | `--continue` | off | Resume from the cursor and save it. Use it for all regular runs |
 | `--reset-cursor [BUCKET/PREFIX]` | off | Delete the cursor of all sources, or of one source, before the run. This applies in every mode |
@@ -632,7 +659,7 @@ The wrapper script `run_logserv_connector_INGEST_LATEST_LOGS.sh` does the follow
 - It uses `flock` on `/opt/logserv-cw-connector/logserv-connector.lock` to stop a second run on the same host.
 - It saves the output of each run to `/opt/logserv-cw-connector/log/` and deletes local logs older than 14 days.
 
-The window is only the range to look in. With `--continue`, the connector writes only files after the saved cursor. The default cron line is the following:
+The window is only the range to look in. With `--continue`, the connector writes only files after the saved cursor. The connector lists only the date folders from the window start to the window end. It does not read a file with a key date before the window start, even when the file arrives inside the window. To read such a file, start a manual run with an earlier start. The default cron line is the following:
 
 ```text
 */15 * * * * env APP_DIR=/opt/logserv-cw-connector PYTHON=/opt/logserv-cw-connector/.venv/bin/python /opt/logserv-cw-connector/run_logserv_connector_INGEST_LATEST_LOGS.sh
@@ -673,6 +700,8 @@ The connector handles failed files with the following rules:
 - Failed files do not hold the cursor back.
 - If more than `max_failed_keys` files fail in one run, the connector stops the source, does not save the cursor, and exits with code `1`.
 - When a file is retried, the batches that were already written are sent again, so these events can appear twice.
+- If the retry check fails with a temporary S3 error, the connector keeps the file in the failed list for the next run. It removes the file only when S3 reports that the object does not exist.
+- A line with valid JSON that is not a JSON object counts as a malformed record. A `_raw` value that is not text counts as malformed too. Neither makes the file fail.
 
 After a crash, the next `--continue` run resumes from the last checkpoint. Up to about 60 seconds of work is processed again, so some events can appear twice.
 
@@ -696,7 +725,7 @@ Two runs on the same source write events twice. The connector stops this with th
 | Local lock | One instance | The wrapper uses `flock`. If a run is still active, the new run prints `Another instance is running. Exiting.` |
 | Cursor protection | All hosts | Cursor updates use S3 conditional writes. If another run changed the cursor, this run stops with exit code `5` |
 
-A run refreshes its lock about every 60 seconds, after each file. Another run takes over a lock that is not refreshed for 20 minutes. If this run then loses the lock, it logs `Lock lost` and exits with code `5`. A single file that takes more than 20 minutes can cause this overlap. The `dry-run` and `preview` modes and single-file mode do not take the lock.
+A run refreshes its lock about every 60 seconds, after each file. Another run takes over a lock that is not refreshed for 20 minutes. If this run then loses the lock, it logs `Lock lost` and exits with code `5`. A single file that takes more than 20 minutes can cause this overlap. If the lock file is corrupt, the connector logs a warning, treats the lock as stale and replaces it. The `dry-run` and `preview` modes and single-file mode do not take the lock.
 
 ### Single-file mode
 
@@ -725,6 +754,8 @@ The connector reads the file formats in the following table.
 | CSV (`.csv`) with a header row | The S3 LastModified time of the object | `default_host`, or `<bucket>_<first folder of the key>` |
 | AWS service logs (`.log`, uncompressed) under an `AWSLogs/` folder | From the log line | The resource ID in the file name |
 
+The connector reads files with a `.gz` ending as gzip files. It picks the parser from the name without `.gz`, so `.json.gz`, `.csv.gz` and `.log.gz` work. The forwarder writes `.json.gz` files when its `Decompress` parameter is `false`. You can leave `Decompress` at either value.
+
 Each NDJSON record needs the fields `_time`, `_raw`, `host`, `source`, `clz_dir`, `clz_subdir` and `clzfilename`. For CSV files and VPC Flow Logs, each event is a list of `field=value` pairs separated by ` | `.
 
 The log group name has the form `/sap-logserv/<sid>/<layer>/<log-name>`. Its parts have the values in the following table.
@@ -751,7 +782,7 @@ The routing rules file [`logserv_cw_connector_log_group_naming_rules.yaml`](logs
 | `windows/WinEventLogSecurity` | `/sap-logserv/<sid>/os/windows-security` |
 | `AWSLogs/vpcflowlogs` | `/sap-logserv/multi-sid/aws/vpc-flow-log` |
 
-The connector writes the events of folders that are not in the rules to `/sap-logserv/<sid>/other/unknown`. The run summary lists them under `Unmapped groups`. To change the routing, edit the rules file. Comments at the top of the file explain the format. If you rename a log group, the connector creates the new group and does not move the events that it already wrote.
+The connector writes the events of folders that are not in the rules to `/sap-logserv/<sid>/other/unknown`. The rules file has no rule for the `fwaas` folder that the forwarder can write. The connector writes records from that folder to `other/unknown`. The connector counts a record as malformed if it lacks a required field. The run summary lists them under `Unmapped groups`. To change the routing, edit the rules file. Comments at the top of the file explain the format. If you rename a log group, the connector creates the new group and does not move the events that it already wrote.
 
 ### Record filtering
 
@@ -759,14 +790,14 @@ The connector checks each record in the order of the following table. The run su
 
 | Check | Skipped when | Summary line |
 |---|---|---|
-| Malformed | Invalid JSON, missing fields or an invalid `_time` | `Records malformed` |
+| Malformed | Invalid JSON, a line that is not a JSON object, missing fields, an invalid `_time` or a `_raw` that is not text | `Records malformed` |
 | Expired | The timestamp is more than 14 days old | `Records expired` |
 | Future | The timestamp is more than 2 hours in the future | `Records future` |
 | Oversized | The message is larger than 1 MB | `Records oversized` |
 | Older than an existing log group | The record is older than a log group that existed at the start of the run | `Records skipped: N (older than an existing log group)` |
 | Older than a new log group | The record is older than a log group that the run created | `Records skipped: N (older than a log group created this run)` |
 
-The connector sends events in batches of up to 10,000 events or 1 MB, split by log stream and UTC day. If CloudWatch Logs throttles a batch, the connector tries it up to 5 times. Events that CloudWatch Logs rejects as too old or too new appear as `Server rejections`.
+The connector sends events in batches of up to 10,000 events or 1 MB, split by log stream and UTC day. If CloudWatch Logs throttles a batch, the connector tries it up to 5 times. All S3 and CloudWatch Logs clients use the standard retry mode with up to 5 attempts, and connect and read timeouts of 60 seconds. Events that CloudWatch Logs rejects as too old or too new appear as `Server rejections`.
 
 ### Upgrade the connector
 
@@ -786,7 +817,7 @@ Stack updates do not configure a running instance again. To get a new instance, 
 2. Delete the stack.
 3. Deploy again with `ExistingWorkspaceBucketName=<account-id>-logserv-cw-connector-workspace` and the same `WorkspacePrefix`.
 4. Restore the configuration file, install the connector and install the crontab.
-5. If you use cross-account roles, pass `CrossAccountRoleArns` again. Update the trust policies in Accounts A and C with the new instance role ARN.
+5. If you use cross-account roles, pass `CrossAccountRoleArns` again. Update the trust policies in the Staging account and the log group account with the new instance role ARN.
 
 The connector resumes from its cursor in the workspace bucket.
 
@@ -833,6 +864,7 @@ The following table lists common problems and their fixes.
 | `Failed to process <key>: N CloudWatch batch(es) failed` | Some events from the file were not written | The next run retries the file. Find the `put_log_events failed` lines for the cause |
 | `Cursor CAS conflict` or `Lock lost`, with exit code `5` | Another run changed the cursor or took over the lock | No action is necessary. If it happens repeatedly, look for other hosts that use the same workspace bucket |
 | `Another instance is running. Exiting.` and nothing runs | The local lock file belongs to another user | Run `sudo rm -f /opt/logserv-cw-connector/logserv-connector.lock` |
+| Every run ends with an error about the lock file | The lock object in the workspace bucket has invalid content | Check that no run is active. Delete the object `<WorkspacePrefix>/locks/<source-id>.lock` in the workspace bucket. The next run takes a new lock |
 | Exit code `3` and `Budget stop` | The run reached its time limit | No action is necessary. The next run continues |
 | The first live run has a high count of records older than a new log group | Logs Insights cannot query events older than their log group | No action is necessary. Later runs write the records from new files |
 | Many `Records expired` | The window starts more than 14 days ago | Use a window in the last 14 days |
@@ -864,7 +896,7 @@ This sample has the security controls in the following table.
 |---|---|
 | No inbound access | The instance is in a private subnet with no public IP address and no security group ingress. Administration is through Session Manager only |
 | IMDSv2 | The launch template requires IMDSv2 with a hop limit of 1 |
-| Scoped instance role | Read on `<source-bucket>/<SourcePrefix>/*`. Read on `<workspace-bucket>/<WorkspacePrefix>/*`. Write only on `cursors/`, `locks/` and `run-logs/`. Log writes only on `/sap-logserv/*` in the stack account and Region |
+| Scoped instance role | List on `<source-bucket>`. Read on `<source-bucket>/<SourcePrefix>/*`. Read on `<workspace-bucket>/<WorkspacePrefix>/*`. Write only on `cursors/`, `locks/` and `run-logs/`. Log writes only on `/sap-logserv/*` in the stack account and Region |
 | Assume only listed roles | `sts:AssumeRole` is allowed only on the role ARNs in `CrossAccountRoleArns` |
 | Workspace bucket | Amazon S3 managed keys (SSE-S3) with a bucket key, versioning, all four public access block settings and bucket owner enforced |
 | TLS only | The bucket policy denies requests without TLS and with TLS earlier than 1.2 |
@@ -895,10 +927,10 @@ The connector needs the IAM permissions in the following policy. If you run it o
                    "arn:aws:s3:::<workspace-bucket>/<workspace-prefix>/run-logs/*"] },
     { "Sid": "LogsWrite", "Effect": "Allow",
       "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents", "logs:PutRetentionPolicy"],
-      "Resource": ["arn:aws:logs:us-east-1:111122223333:log-group:/sap-logserv/*",
-                   "arn:aws:logs:us-east-1:111122223333:log-group:/sap-logserv/*:log-stream:*"] },
+      "Resource": ["arn:aws:logs:us-east-1:444455556666:log-group:/sap-logserv/*",
+                   "arn:aws:logs:us-east-1:444455556666:log-group:/sap-logserv/*:log-stream:*"] },
     { "Sid": "LogsDescribe", "Effect": "Allow", "Action": "logs:DescribeLogGroups",
-      "Resource": "arn:aws:logs:us-east-1:111122223333:log-group:*" }
+      "Resource": "arn:aws:logs:us-east-1:444455556666:log-group:*" }
   ]
 }
 ```
@@ -924,7 +956,7 @@ Use the following practices to administer the connector:
 1. **Restrict Session Manager.** Allow `ssm:StartSession` and `ssm:SendCommand` only to named administrators, with a tag condition on the instance.
 2. **Log sessions.** Send Session Manager session logs to an encrypted S3 bucket or log group.
 3. **Protect the package.** Allow `s3:PutObject` on the `app/` prefix only to the administrators who publish packages. Always pass the SHA-256 value to `logserv-install-app`.
-4. **Trust exact role ARNs.** In Accounts A and C, trust only the exact instance role ARN. List only the reader and writer roles in `CrossAccountRoleArns`.
+4. **Trust exact role ARNs.** In the Staging account and the log group account, trust only the exact instance role ARN. List only the reader and writer roles in `CrossAccountRoleArns`.
 5. **Review the configuration.** Back up `logserv_config.yaml` before each change, and keep a copy off the instance.
 
 ## Monitoring and alerting
@@ -946,7 +978,7 @@ aws cloudwatch put-metric-alarm \
   --dimensions Name=LogGroupName,Value=/sap-logserv/prd/os/messages \
   --statistic Sum --period 3600 --evaluation-periods 1 --threshold 1 \
   --comparison-operator LessThanThreshold --treat-missing-data breaching \
-  --alarm-actions arn:aws:sns:us-east-1:111122223333:example-alerts
+  --alarm-actions arn:aws:sns:us-east-1:444455556666:example-alerts
 ```
 
 ## Cost estimate
@@ -996,7 +1028,7 @@ To remove the connector, do the following steps:
    aws logs delete-log-group --log-group-name <name>
    ```
 
-4. In Accounts A and C, delete the cross-account roles with `aws iam delete-role-policy` and then `aws iam delete-role`.
+4. In the Staging account and the log group account, delete the cross-account roles with `aws iam delete-role-policy` and then `aws iam delete-role`.
 
 ## Documentation
 
@@ -1023,3 +1055,5 @@ The following table lists the changes to this README:
 | Date | Change |
 |---|---|
 | 2026-12-20 | Restructured to the common section order and the documentation style rules. |
+| 2026-12-21 | Aligned names and account examples with the guidance. Added the repository clone step, the preview run and the `CrossAccountRoleArns` update. Documented current behavior for time zone offsets, late files, compressed files, `fwaas` and failed-file retries. |
+| 2026-12-22 | Corrected the forwarder `DestPrefix` and `SourcePrefix` rule to match the forwarder code. |

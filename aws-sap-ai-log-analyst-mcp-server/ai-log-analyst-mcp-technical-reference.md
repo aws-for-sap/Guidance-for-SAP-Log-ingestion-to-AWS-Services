@@ -1,7 +1,7 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AI Log Analyst MCP Server v1.0.0 technical reference
+# SAP AI Log Analyst MCP server v1.0.0 technical reference
 
 **Audience:** developers who extend or integrate the server, and coding agents that change its code or call its tools.
 
@@ -9,14 +9,14 @@ This reference covers the internals: architecture, the core mechanisms, every to
 
 **Related documents:**
 - [README](README.md): deployment, settings, tools, agent usage, permissions, security, troubleshooting
-- `ai-log-analyst-data-lake-structure-reference.md`: the data lake format (the only source of truth the server relies on). It is a copy of the document in [the `aws-sap-ai-log-analyst` folder](../aws-sap-ai-log-analyst/ai-log-analyst-data-lake-structure-reference.md); keep it in sync with the AI Log Analyst version you run.
+- `ai-log-analyst-data-lake-structure-reference.md`: the data lake format (the only source of truth the server relies on). It is a copy of the document in [the `aws-sap-ai-log-analyst` folder](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst); keep it in sync with the SAP AI Log Analyst version you run.
 - `data-lake-contract.md`: the format rules the server depends on, contract IDs (L1, S3, C2, ...) and known limits
 
 ---
 
 ## 1. Purpose
 
-AI Log Analyst analyzes Amazon CloudWatch log groups on a schedule. Each run writes three JSON records to an Amazon Simple Storage Service (Amazon S3) data lake. The records are a manifest, an analysis report written by a large language model (LLM), and compressed logs (templates, counts and preserved raw lines). The lake exists so that people and AI agents can find issues quickly without re-reading raw logs.
+SAP AI Log Analyst analyzes Amazon CloudWatch log groups on a schedule. Each run writes three JSON records to an Amazon Simple Storage Service (Amazon S3) data lake. The records are a manifest, an analysis report written by a large language model (LLM), and compressed logs (templates, counts and preserved raw lines). The lake exists so that people and AI agents can find issues quickly without re-reading raw logs.
 
 This server is a **read-only Model Context Protocol (MCP) server** over that lake. It lets an AI assistant (AWS Quick, Kiro, Claude Desktop, Amazon Q Developer or any MCP client) answer questions such as:
 

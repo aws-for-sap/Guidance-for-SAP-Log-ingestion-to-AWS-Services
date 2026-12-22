@@ -277,7 +277,7 @@ def _run_child(session_id, args, cleaned):
             universal_newlines=True,    # text mode
         )
         # Stream child output line-by-line to THIS process's stdout, which the
-        # AgentCore container ships to CloudWatch Logs (host account).
+        # AgentCore container ships to CloudWatch Logs (AIOps account).
         for line in proc.stdout:
             line = line.rstrip("\n")
             print(f"[child {session_id[:8]}] {line}", flush=True)

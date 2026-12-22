@@ -1,7 +1,7 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AI Log Analyst MCP Server v1.0.0 in a container
+# SAP AI Log Analyst MCP server v1.0.0 in a container
 
 How to run the server in a container on your own host, and what any container platform must provide. This repository does not ship a container image or build file; build one to your own standards from the following requirements. For a managed container platform with authentication, see `../agentcore/README.md`.
 
@@ -62,7 +62,7 @@ rm -f "$D/credentials"
 - **Credentials:** mount a folder that holds only the temporary credentials of the reader profile, read-only, as described earlier. Never mount your whole `~/.aws`. It holds the credentials and SSO tokens of every profile you have. Replace `/home/app` with the home folder of the image's user. The file has mode 600 and belongs to your user, so the container user must have the same UID. If the container cannot read the file, add `--user "$(id -u):$(id -g)"` to `docker run`. Delete the file when the container exits, as the last command in the preceding example does. With Docker Compose, run `rm -f "$HOME/.aws-ai-log-analyst-mcp/credentials"` after `docker compose down`.
 - **Network:** the server listens on all interfaces inside the container. On Docker's default bridge network, every other container on the host can reach it by IP address, without the port publish. Run it on its own user-defined network, as described earlier.
 - **Client:** point it at `http://127.0.0.1:3077/mcp` ([Connect an MCP client](../../README.md#connect-an-mcp-client)).
-- **Check:** `docker logs ai-log-analyst-mcp` shows `AI Log Analyst MCP Server 1.0.0 ...`, `Container mode: listening on 0.0.0.0` and `Uvicorn running on http://0.0.0.0:3077` (inside the container). On the host, `lsof -nP -iTCP:3077 -sTCP:LISTEN` or `ss -ltn` shows `127.0.0.1:3077` only.
+- **Check:** `docker logs ai-log-analyst-mcp` shows `SAP AI Log Analyst MCP server 1.0.0 ...`, `Container mode: listening on 0.0.0.0` and `Uvicorn running on http://0.0.0.0:3077` (inside the container). On the host, `lsof -nP -iTCP:3077 -sTCP:LISTEN` or `ss -ltn` shows `127.0.0.1:3077` only.
 
 **Docker Compose:** publish the same way:
 ```yaml

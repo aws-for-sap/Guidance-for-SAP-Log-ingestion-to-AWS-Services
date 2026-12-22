@@ -12,7 +12,7 @@
 # for S3 and expected to fail). Workload YAML values WIN over anything here.
 #####################################################################################
 
-# ---- Regions (host Region = us-east-1) --------------------------------
+# ---- Regions (AIOps Region = us-east-1) --------------------------------
 default_aws_services_region: "us-east-1"     # CloudWatch Logs Insights, SNS, STS
 bedrock_region: "us-east-1"                   # Bedrock InvokeModel
 
@@ -27,10 +27,10 @@ bedrock_model_id: "us.anthropic.claude-sonnet-4-6"
 # absolute prompt path (it would couple the config to a specific image layout).
 # prompt_template_location: "/opt/ai-log-analyst/app/"
 
-# ---- Cross-account CloudWatch log reading (reader role lives in each source acct)-
+# ---- Cross-account CloudWatch log reading (reader role lives in each Ingestion account)-
 # One setting covers all log groups (v5.8.5). Override per-group if topology is mixed.
 # Set the real ARN in the workload YAML or here once reader roles exist:
-# default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::<SOURCE_ACCT>:role/ai-log-analyst-cw-reader"
+# default_assume_role_arn_on_all_cw_log_groups: "arn:aws:iam::<INGESTION_ACCT>:role/ai-log-analyst-cw-reader"
 # default_assume_role_region_on_all_cw_log_groups: ""   # blank = default_aws_services_region
 
 # ---- Analysis knobs (tuned for LARGE volume; see guide §8) -----------------------
@@ -45,7 +45,7 @@ system_prompt: "You are an IT expert in SAP Basis Administration, SAP applicatio
 # ---- Notifications ---------------------------------------------------------------
 # SNS is OPTIONAL. Leave topic_arn blank = off (baseline = outputs to S3 only).
 # When set, SNS sends the TEXT report only (no HTML dashboard — SNS can't attach).
-# topic_arn: "arn:aws:sns:us-east-1:<HOST_ACCT>:ai-log-analyst-reports"
+# topic_arn: "arn:aws:sns:us-east-1:<AIOPS_ACCT>:ai-log-analyst-reports"
 topic_arn: ""
 analysis_report_email_subject: "AI Log Analysis Report for System Issues"
 

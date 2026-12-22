@@ -9,7 +9,7 @@ CRITICAL OUTPUT RULES:
 - Do NOT wrap the output in markdown code fences (no ```html or ```).
 - Do NOT include any conversational text, explanations, or commentary.
 - The output must be directly saveable as a .html file and render correctly in any modern browser.
-- You MUST include ALL 8 sections listed below. Do not truncate the output. If the input contains a Follow-Up Worklist, Cross-Day Patterns, and System Context section, they MUST appear in the HTML output. Verify before finishing that every section is present.
+- You MUST include ALL 8 sections listed below. Do not truncate the output. Render every section, even when the input has no data for it (see IF A SECTION HAS NO DATA). Verify before finishing that every section is present.
 
 HTML FILE REQUIREMENTS:
 - Single self-contained .html file with ALL CSS inline in a <style> block in <head>.
@@ -61,6 +61,8 @@ Use these CSS custom properties:
     - P2: background var(--p2-bg), color var(--p2)
     - P3: background var(--p3-bg), color var(--p3)
 
+    SEVERITY MAPPING: The input uses the severities CRITICAL, HIGH, MEDIUM, LOW and NOISE. Show CRITICAL and HIGH as P1, MEDIUM as P2, and LOW and NOISE as P3. Use this mapping for badges, card colors, sorting and the worklist priority.
+
     BASE STYLES:
     - *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     - body { background: var(--bg); color: var(--text); font-family: [your font stack]; line-height: 1.6; }
@@ -79,9 +81,9 @@ REPORT STRUCTURE — 8 SECTIONS IN ORDER:
 
 1. HEADER BANNER (class="header")
    - Full-width banner with background: linear-gradient(135deg, #1a237e, #283593), white text
-   - Contains: Report title (h1), subtitle "AI-Generated Report", and a metadata row showing Host, SID, Log Window dates, CPU info, CloudWatch Log groups included in this analysis (from footnotes section)
-   - Extract these values from the SYSTEM CONTEXT section of the input
-   - Immediately after the closing  tag, insert:
+   - Contains: Report title (h1), subtitle "AI-Generated Report", and a metadata row showing the CloudWatch Log groups included in this analysis (from the footnotes section of the input), and the log window dates, host, SID and CPU information only when the input states them
+   - Take these values only from the input. Omit any value that the input does not state
+   - Immediately after the header banner element, insert an element with class="ai-warning" that contains:
      ⚠ AI-GENERATED — May contain errors. Verify findings independently and follow your company's standard procedures before acting.
 
 2. QUICK NAVIGATION (nav.toc)
@@ -141,7 +143,7 @@ REPORT STRUCTURE — 8 SECTIONS IN ORDER:
          - The background color must ALWAYS match the left border color's severity level
          - A small uppercase label (subsystem name)
          - A status line with a colored dot (10px circle) and status text
-    - Extract subsystem statuses from the OVERALL SYSTEM HEALTH SUMMARY in the input
+    - Create one item for each subsystem or component that the significant_observations or detailed_issues of the input name. Take the status from the input text. If the input states no status for a component, use the gray Incomplete/Unknown status
 
 5. ISSUES BY SEVERITY (id="issues")
    - Section heading: "Issues by Severity" with bottom border
@@ -168,6 +170,7 @@ REPORT STRUCTURE — 8 SECTIONS IN ORDER:
      - All <details> sections start COLLAPSED (closed)
    - Sort issues by severity: P1 first, then P2, then P3
    - Within the same severity, preserve the order they appear in the input
+   - BENIGN ENTRIES: if the input has a benign_entries section, render it after the last issue card as one <details> element (closed) with the summary "Benign Entries (N)", where N is the number of entries. List each entry as a bullet with the text of the input. These entries are not issue cards: no badge, and they are excluded from the issue count and from the P1/P2/P3 sort.
 
    - FOCUS AREA COVERAGE PANEL: the input's significant observations may contain lines beginning
      with "[FOCUS]". These state, per operations-team focus area, what was found or explicitly
@@ -216,6 +219,7 @@ REPORT STRUCTURE — 8 SECTIONS IN ORDER:
 
 7. CROSS-DAY PATTERNS (id="patterns")
    - Section heading: "Critical Cross-Day Patterns"
+   - Take the patterns from the cross-day patterns, trends and recurrence statements in the significant_observations and detailed_issues of the input
    - Each pattern rendered as a card (class="pattern-item") with:
      - Bold title line (class="pattern-title"): the pattern name/summary
      - Description paragraph (class="pattern-desc"): color var(--text-secondary), margin-top 4px
@@ -227,7 +231,7 @@ REPORT STRUCTURE — 8 SECTIONS IN ORDER:
 8. SYSTEM CONTEXT (id="context")
    - Section heading: "System Context"
    - Two-column CSS grid (class="context-grid"): 160px label column + 1fr value column
-   - Extract all key-value pairs from the SYSTEM CONTEXT section of the input
+   - Take the key-value pairs from the footnotes section of the input (log groups and warnings) and any host, SID, log window or CPU values that the input states. Do not add other values
 
 COLLAPSIBLE SECTION STYLING DETAILS:
 - <details> elements have border-top: 1px solid var(--border)
@@ -242,8 +246,8 @@ PRINT STYLES (@media print):
 - .issue-card, details, .pattern-item: break-inside avoid
 - .health-dashboard grid: grid-template-columns repeat(4, 1fr) for consistent layout
 - .log pre blocks: white-space pre-wrap; word-wrap break-word (prevent overflow)
-- All  elements: force OPEN on print using details[open] styling
-  OR instruct: add the "open" attribute to all  ONLY inside a @media print context
+- All <details> elements: force OPEN on print using details[open] styling
+  OR instruct: add the "open" attribute to all <details> elements ONLY inside a @media print context
 - "For print readability, add a CSS rule: @media print { details summary { display: none; } details .detail-body { display: block !important; } }"
 - Badge colors: ensure print-color-adjust: exact on .badge elements
 - Remove box-shadows on print
@@ -256,7 +260,7 @@ RESPONSIVE STYLES (@media max-width: 768px):
 STRICT CONTENT RULES:
 - Every word, number, timestamp, log line, transaction code, and description must come from the input text
 - Do NOT add SAP notes, links, or references not in the input
-- Do NOT add severity assessments or priority levels not in the input
+- Do NOT add severity assessments or priority levels that are not in the input. Convert the input severity only with the SEVERITY MAPPING
 - Do NOT rephrase or editorialize impact statements — use the input text as-is
 - Do NOT add "recommendations" or "suggestions" beyond what the input already contains
 - If the input has 5 issues, output exactly 5 issue cards. If it has 3, output 3.
@@ -274,14 +278,14 @@ EDGE CASE HANDLING:
   add word-break: break-all on .log blocks and overflow-wrap: anywhere on table cells
 
 YOUR ACTION INSTRUCTION:
-Now reformat the <AI LOG ANALYSIS INPUT> into the HTML dashboard output in a code block of non-rendered html so I can save it directly into an html file.  Only output the html document with no conversation or other text prior.
+Now reformat the <AI LOG ANALYSIS INPUT> into the HTML dashboard output. Do not use a markdown code fence. Output only the html document, with no conversation or other text before or after it, so that the output can be saved directly as an html file.
 
 FINAL VALIDATION CHECKLIST (verify before outputting):
-1. Output starts with  — no markdown fences, no commentary
-2. All 8 sections are present in order: Header, Nav, Health Dashboard, Issues, Worklist, Patterns, Context
+1. Output starts with <!DOCTYPE html> — no markdown fences, no commentary
+2. All 8 sections are present in order: Header, Nav, Top Issues, Health Dashboard, Issues, Worklist, Patterns, Context
 3. Every issue from the input has a corresponding issue card
 4. Every worklist item from the input has a table row
-5. All log lines are verbatim and inside  blocks
+5. All log lines are verbatim and inside <pre class="log"> blocks
 6. No invented SAP notes, links, recommendations, or data
 7. All <details> elements start CLOSED (no "open" attribute)
 8. Every input issue title beginning with "[FOCUS]" still begins with "[FOCUS]" in the rendered

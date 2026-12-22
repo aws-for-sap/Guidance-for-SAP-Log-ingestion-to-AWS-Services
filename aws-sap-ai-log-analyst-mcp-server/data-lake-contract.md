@@ -7,7 +7,7 @@ This document lists the data lake rules the server's code relies on. It is for c
 
 Items marked *deployment requirement* go beyond the format specification.
 
-**Source of truth:** `ai-log-analyst-data-lake-structure-reference.md` (AI Log Analyst v5.8.5, record schema `1.0`).
+**Source of truth:** `ai-log-analyst-data-lake-structure-reference.md` (SAP AI Log Analyst v5.8.5, record schema `1.0`).
 
 **Rule:** the server can rely only on the **format** described there. The **contents** vary from one lake to another. Runs can have any time span, any frequency, any subset of log groups and any overlap. Objects can be added, replaced or deleted at any time. No rule in this document depends on what one particular lake contains.
 
@@ -21,7 +21,7 @@ The following table lists the rules for layout and identity:
 | L2 | Partition `year/month/day` = UTC date of `log_time_range_end`, not the run date | §2.1, §7.1 | Find runs overlapping a window from `W_start` (inclusive) to `W_end` (exclusive) by each run's own time interval, in any partition. The code lists the whole workload prefix and tests every run interval. A partition filter that keeps only partitions inside the window drops runs |
 | L3 | File names are unique; runs never overwrite each other | §2.1 | Use `run_timestamp` as the run ID |
 | L4 | `run_timestamp` does not sort chronologically across months | §2.2, §7.3 | Order runs by `run_start_utc` (fall back to parsing `run_timestamp` if it is missing) |
-| L5 | The tool never deletes; Amazon Simple Storage Service (Amazon S3) Lifecycle can delete. Objects can also be replaced in place (*deployment requirement*; not in the format specification) | §2.5 | Detect changes and deletions with Amazon S3 fingerprints (ETag, LastModified, Size from listings); never trust a cached copy whose fingerprint changed; ignore cached data for runs no longer listed |
+| L5 | The tool never deletes data lake objects, except the test object that it writes at start-up; Amazon Simple Storage Service (Amazon S3) Lifecycle can delete. Objects can also be replaced in place (*deployment requirement*; not in the format specification) | §2.5 | Detect changes and deletions with Amazon S3 fingerprints (ETag, LastModified, Size from listings); never trust a cached copy whose fingerprint changed; ignore cached data for runs no longer listed |
 | L6 | Manifest is written last | §2.4 | A run exists only after its manifest exists. A missing analysis or compressed-logs file is legitimate (check `has_*`) |
 | L7 | Workload names: 1 to 64 characters of `A–Z a–z 0–9 - _` | §2.1 | Validate input; unknown name → `workload_not_found` listing valid names |
 | L8 | Records carry `schema_version` (currently `1.0`) | §3.2 | Accept unknown fields. Report an unexpected `schema_version` with any answer that uses it |

@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from connector.config import load_config
 from connector.routing import load_rules
 from connector.runtime_budget import RuntimeBudget
+from connector.timeutil import parse_utc_datetime
 from logserv_cw_connector import run_window, run_single_file
 
 log = logging.getLogger("logserv-cw-connector")
@@ -77,12 +78,12 @@ def lambda_handler(event, context):
     end_str = event.get("end") or os.environ.get("END_DATETIME")
 
     if start_str:
-        start_dt = datetime.fromisoformat(start_str).replace(tzinfo=timezone.utc)
+        start_dt = parse_utc_datetime(start_str)
     else:
         start_dt = None  # will use watermark via --continue
 
     if end_str:
-        end_dt = datetime.fromisoformat(end_str).replace(tzinfo=timezone.utc)
+        end_dt = parse_utc_datetime(end_str)
     else:
         end_dt = datetime.now(timezone.utc)
 

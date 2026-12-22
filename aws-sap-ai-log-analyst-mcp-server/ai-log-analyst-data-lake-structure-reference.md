@@ -1,12 +1,12 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AI Log Analyst data lake structure reference
+# SAP AI Log Analyst data lake structure reference
 
-**Applies to:** AI Log Analyst v5.8.5
+**Applies to:** SAP AI Log Analyst v5.8.5
 **Record schema version:** `1.0`
 
-This document describes the structure and contents of the Amazon S3 data lake that AI Log Analyst writes when its data lake output is enabled. Use it to understand what is stored in each folder and file. With this knowledge, you or an AI assistant can find runs, read analysis results and answer questions about your workloads. AI assistants include AWS Quick and Claude Code. You do not need to run the tool again.
+This document describes the structure and contents of the Amazon S3 data lake that SAP AI Log Analyst writes when its data lake output is enabled. Use it to understand what is stored in each folder and file. With this knowledge, you or an AI assistant can find runs, read analysis results and answer questions about your workloads. AI assistants include AWS Quick and Claude Code. You do not need to run the tool again.
 
 > **Tip for AI assistants:** Give the assistant this document and the S3 location of your data lake. Sections 2 to 5 describe the folders and every field. Section 6 describes recommended ways to query the data. Section 7 lists common pitfalls.
 
@@ -30,7 +30,7 @@ This document has the following sections:
 
 ## 1. Overview
 
-Each run of AI Log Analyst analyzes logs for one **workload** (one YAML configuration file = one workload). When data lake output is enabled, a run writes up to three JSON files to S3, one in each of these folders:
+Each run of SAP AI Log Analyst analyzes logs for one **workload** (one YAML configuration file = one workload). When data lake output is enabled, a run writes up to three JSON files to S3, one in each of these folders:
 
 | Folder | Contents | Typical size | Use it for |
 |---|---|---|---|
@@ -106,7 +106,7 @@ Before reading an analysis or compressed-logs file, check `has_analysis_text` or
 
 ### 2.5 Retention
 
-AI Log Analyst never deletes data lake objects. Retention is managed with S3 Lifecycle rules. Each file can carry S3 object tags from the workload configuration (for example `retention=90d`), which Lifecycle rules can use as filters.
+SAP AI Log Analyst never deletes data lake objects. It deletes only the test object that it writes at start-up. Retention is managed with S3 Lifecycle rules. Each file can carry S3 object tags from the workload configuration (for example `retention=90d`), which Lifecycle rules can use as filters.
 
 ---
 
@@ -199,7 +199,7 @@ The following table describes the fields of a manifest record:
 | `run_start_utc` | string (ISO-8601 UTC) | When the run started. |
 | `run_end_utc` | string (ISO-8601 UTC) | When the run finished analysis and began writing data lake records. |
 | `run_duration_seconds` | number | Run duration in seconds. |
-| `program_version` | string | AI Log Analyst version. |
+| `program_version` | string | SAP AI Log Analyst version. |
 | `config_file_name` | string | File name of the workload configuration. |
 | `config_file_path` | string | Configuration path as provided when the tool was run (local path or S3 URI). |
 | `metadata` | object (string → string) | Custom key/value pairs from the workload configuration (for example environment, team, cost center). `{}` if none. |

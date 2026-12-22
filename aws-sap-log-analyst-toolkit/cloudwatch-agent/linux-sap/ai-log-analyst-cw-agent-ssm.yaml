@@ -4,7 +4,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
   SSM Command Document for deploying CloudWatch Agent log configuration
-  for the AI Log Analyst solution. Supports single-host SAP ABAP systems and
+  for the SAP AI Log Analyst toolkit. Supports single-host SAP ABAP systems and
   distributed or highly available (Pacemaker) ABAP and HANA systems, plus
   non-core SAP workloads (SAP Cloud Connector, HANA DP Agent, and the Redwood
   RunMyJobs job scheduler) via the WorkloadType parameter.
@@ -23,7 +23,7 @@ Resources:
       Content:
         schemaVersion: '2.2'
         description: >
-          Deploy CloudWatch Agent JSON configuration for AI Log Analyst.
+          Deploy CloudWatch Agent JSON configuration for the SAP AI Log Analyst toolkit.
           Automatically detects server role (HANA, ASCS/ERS, PAS, AAS, or single-host)
           and generates the appropriate log collection config following the
           /sap/{sid}/{layer}/{log-name} naming convention.
@@ -107,6 +107,17 @@ Resources:
             allowedValues:
               - 'true'
               - 'false'
+          LogsTargetRoleArn:
+            type: String
+            description: >
+              Optional. ARN of the writer role in the Ingestion account. When set, the
+              CloudWatch agent assumes this role and sends the logs to Amazon CloudWatch
+              Logs in that account (writes logs.credentials.role_arn). Metrics stay in
+              the account of the instance. Empty (default) sends logs to the account and
+              Region of the instance, as before. Pass the same value on every run: each
+              run replaces the whole agent configuration.
+            default: ''
+            allowedPattern: '^(|arn:[a-z-]+:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512})$'
         mainSteps:
           - name: DeployCWAgentConfig
             action: 'aws:runShellScript'
@@ -118,7 +129,7 @@ Resources:
                   set -e
 
                   # ============================================================
-                  # AI Log Analyst - CloudWatch Agent Configuration Deployment
+                  # SAP AI Log Analyst - CloudWatch Agent Configuration Deployment
                   # ============================================================
                   SAP_SID="{{ SAPSID }}"
                   HANA_SID="{{ HANASID }}"
@@ -131,6 +142,7 @@ Resources:
                   WL_ENV="{{ WorkloadEnvironment }}"
                   DP_SID="{{ DPAgentSID }}"
                   RMJ_APP="{{ RMJCollectAppLogs }}"
+                  LOGS_ROLE_ARN="{{ LogsTargetRoleArn }}"
 
                   SAP_SID_LOWER=$(echo "$SAP_SID" | tr '[:upper:]' '[:lower:]')
                   HANA_SID_LOWER=$(echo "$HANA_SID" | tr '[:upper:]' '[:lower:]')
@@ -214,7 +226,7 @@ Resources:
                   TS_DNF="\"timestamp_format\": \"%Y-%m-%dT%H:%M:%S%z\","
 
                   echo "============================================"
-                  echo "AI Log Analyst - CW Agent Config Deployment"
+                  echo "SAP AI Log Analyst - CW Agent Config Deployment"
                   echo "============================================"
                   echo "Workload Type: $WORKLOAD_TYPE"
                   echo "SAP SID: $SAP_SID ($SAP_SID_LOWER)"
@@ -565,6 +577,10 @@ Resources:
                       echo '  },'
                       generate_metrics
                       echo '  "logs": {'
+                      # Optional cross-account target: only the logs section carries the role.
+                      if [ -n "$LOGS_ROLE_ARN" ]; then
+                          echo "    \"credentials\": {\"role_arn\": \"${LOGS_ROLE_ARN}\"},"
+                      fi
                       echo '    "logs_collected": {'
                       echo '      "files": {'
                       echo '        "collect_list": ['
@@ -712,7 +728,7 @@ Resources:
                   fi
 
                   echo "============================================"
-                  echo "✅ AI Log Analyst CW Agent deployment complete"
+                  echo "✅ SAP AI Log Analyst CW Agent deployment complete"
                   echo "   Workload Type: $WORKLOAD_TYPE"
                   echo "   Config: $CW_AGENT_CONFIG"
                   case "$WORKLOAD_TYPE" in

@@ -47,15 +47,25 @@ def _lock_body(owner_id, host_tier):
 
 
 def _parse_lock(body_bytes):
-    return json.loads(body_bytes.decode("utf-8"))
+    """Return the lock as a dict. Raises ValueError when the body is not a lock."""
+    data = json.loads(body_bytes.decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("lock body is not a JSON object")
+    return data
 
 
 def _is_stale(lock_data, stale_ttl_seconds):
     hb = lock_data.get("heartbeat_at", lock_data.get("acquired_at"))
     if not hb:
         return True
-    hb_dt = datetime.fromisoformat(hb.replace("Z", "+00:00"))
-    age = (datetime.now(timezone.utc) - hb_dt).total_seconds()
+    try:
+        hb_dt = datetime.fromisoformat(hb.replace("Z", "+00:00"))
+        if hb_dt.tzinfo is None:
+            hb_dt = hb_dt.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - hb_dt).total_seconds()
+    except (ValueError, TypeError, AttributeError):
+        log.warning("Lock has an invalid timestamp — treating as stale")
+        return True
     return age > stale_ttl_seconds
 
 
@@ -90,11 +100,18 @@ def acquire(ws_s3, ws_bucket, ws_prefix, source_id, owner_id, host_tier,
     # Lock exists — read it and keep the ETag
     try:
         resp = ws_s3.get_object(Bucket=ws_bucket, Key=key)
-        lock_data = _parse_lock(resp["Body"].read())
+        raw_body = resp["Body"].read()
         stale_etag = resp.get("ETag")
     except ClientError:
         log.warning("Lock exists but unreadable — treating as held")
         return None
+
+    try:
+        lock_data = _parse_lock(raw_body)
+    except ValueError:
+        # Corrupt lock file (not JSON, not UTF-8, or not an object): take it over.
+        log.warning("Lock file is corrupt — treating as stale and replacing it")
+        lock_data = {}
 
     if not _is_stale(lock_data, stale_ttl_seconds):
         log.info("Lock held by %s (fresh) — already-running", lock_data.get("owner_id"))

@@ -1,15 +1,15 @@
 <!-- Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. -->
 <!-- SPDX-License-Identifier: MIT-0 -->
 
-# AWS SAP Log Analyst Toolkit skill
+# SAP AI Log Analyst toolkit skill
 
-> **Purpose.** Written for an **AI agent**. If you are reading it yourself, start with [`README.md`](README.md). Load this file so that the agent can reason about the toolkit. It covers what the toolkit is, when it fits, and how to turn a requirement into a correct, validated rollout. The analyst that reads the logs is in the [`aws-sap-ai-log-analyst`](../aws-sap-ai-log-analyst/) folder of this repository. This file does not repeat its rules.
+> **Purpose.** Written for an **AI agent**. If you are reading it yourself, start with [`README.md`](README.md). Load this file so that the agent can reason about the toolkit. It covers what the toolkit is, when it fits, and how to turn a requirement into a correct, validated rollout. The analyst that reads the logs is in the [`aws-sap-ai-log-analyst`](https://github.com/aws-for-sap/Guidance-for-SAP-Log-ingestion-to-AWS-Services/tree/main/aws-sap-ai-log-analyst) folder of the Guidance repository. This file does not repeat its rules.
 >
 > **Order of authority.** (1) The `parameters` block of the two templates. (2) The matching section of [`README.md`](README.md) and the component references. (3) The public documentation linked at the end of this file. (4) This file. Where a higher source and this file disagree, the higher source wins.
 >
 > **If you cannot read a source,** say so in the hand-back and name what you were unable to check. Never build a command or a parameter from memory.
 >
-> **Version.** Read the template headers. This file is dated 2026-12-14.
+> **Version.** Read the template headers. This file is dated 2026-12-21.
 
 ## How to use this skill
 
@@ -38,7 +38,7 @@ Five rules always apply:
 
 The toolkit has three independent tools. Two AWS Systems Manager (SSM) Command documents configure the Amazon CloudWatch agent on SAP hosts. One Bash script runs the analyst for a list of workload configs under one lock. The Linux document detects the SAP role of the host and ships SAP, SAP HANA, Pacemaker and operating system logs. The Windows document ships event channels, printer status and SAP EHS WWI request-trace errors. Both name log groups by one convention, so that an analyst workload config can select a system or a layer with a wildcard.
 
-The toolkit does not install the CloudWatch agent. It does not call Amazon Bedrock. It does not create AWS Identity and Access Management (IAM) roles or AWS Key Management Service (AWS KMS) keys.
+The SSM documents run on the SAP hosts in the SAP systems account. The batch script runs on the analyst instance in the AIOps account. The toolkit does not install the CloudWatch agent. It does not call Amazon Bedrock. It does not create AWS Identity and Access Management (IAM) roles or AWS Key Management Service (AWS KMS) keys.
 
 ## Constraints that bite
 
@@ -53,6 +53,7 @@ The following table lists constraints that fail without an obvious error:
 | An ASCS host with no Pacemaker and no application server gets the `os-only` role | No SAP logs from that host | Read the role table in `README.md`. Add the missing part by hand |
 | The Windows document needs the agent installed | The document stops with an error | Install `AmazonCloudWatchAgent` with `AWS-ConfigureAWSPackage` |
 | The agent creates a group only when the first line is written | A quiet log shows no group | Wait for a line, or check the file on the host |
+| The SAP hosts and the log groups are in different accounts | Without `LogsTargetRoleArn`, the groups exist in the account of the host, not in the Ingestion account | Set `LogsTargetRoleArn` in both documents, or use one account |
 
 ## When to use it
 
@@ -66,6 +67,7 @@ Ask in the customer's words. Translate to parameters yourself. Each tier has a d
 
 **Required.** The result is wrong on a guess. Ask, offer options, and proceed without an answer only if the user says so. Mark the part 🔴.
 
+- Ask which AWS account holds the SAP hosts (SAP systems account). Ask which holds the CloudWatch Logs log groups (Ingestion account). Ask which runs the analyst (AIOps account). If the first two differ, the customer sets `LogsTargetRoleArn` in both documents. See [Deliver logs to another account](README.md#deliver-logs-to-another-account). The delivery is not tested on a host yet.
 - Ask which hosts run Linux and which run Windows. Name the role of each Windows host: print server or WWI host (`WorkloadType`).
 - Ask for the SAP system ID and the SAP HANA system ID (`SAPSID`, `HANASID`). For other workloads, ask whether the host is a Cloud Connector, a Data Provisioning Agent or a Redwood RunMyJobs node (`WorkloadType`, `DPAgentSID`).
 - Ask whether the CloudWatch agent is installed and SSM Agent runs on each host.
@@ -102,13 +104,14 @@ Read the page in the second column before you write the part in the third column
 
 | Step | Read first | Produces | Depends on |
 |------|------------|----------|------------|
-| 1 | README, Prerequisites | A readiness list for each host | None |
-| 2 | README, Deployment, Step 1 | The two stacks that create the documents | Step 1 |
-| 3 | README, Parameters | The `send-command` parameters for one test host | Step 2 |
-| 4 | README, Verify | The checks for the test host | Step 3 |
-| 5 | README, Deployment, Step 4 | The rollout command with a pinned document version | Step 4 passes |
-| 6 | README, Choose the systems in a run | Workload configs and list files | The log groups exist |
-| 7 | README, Schedule with cron | Cron lines | Step 6 |
+| 1 | README, Prerequisites | A readiness list for each host and a map of the three accounts | None |
+| 2 | README, Deliver logs to another account | The roles and the `sts:AssumeRole` permissions, created in the order in `AGENTS.md`. Skip this step when one account holds the hosts and the log groups | Step 1 |
+| 3 | README, Deployment, Step 1 | The two stacks that create the documents | Step 2 |
+| 4 | README, Parameters | The `send-command` parameters for one test host | Step 3 |
+| 5 | README, Verify | The checks for the test host | Step 4 |
+| 6 | README, Deployment, Step 4 | The rollout command with a pinned document version | Step 5 passes |
+| 7 | README, Choose the systems in a run | Workload configs and list files | The log groups exist |
+| 8 | README, Schedule with cron | Cron lines | Step 7 |
 
 ## Constraint checklist
 
@@ -255,3 +258,6 @@ The following table lists the changes to this file:
 |------|--------|
 | 2026-11-25 | First draft. |
 | 2026-12-14 | `CloudWatchAgentServerPolicy` includes `logs:PutRetentionPolicy`. The retention check now covers custom policies, SCPs and permissions boundaries. |
+| 2026-12-21 | Intake asks for the SAP systems, Ingestion and AIOps accounts. The assembly order has a step for roles. |
+| 2026-12-21 | Delivery to an Ingestion account uses the optional parameter `LogsTargetRoleArn`. |
+| 2026-12-21 | The deployment order in `AGENTS.md` puts the analyst stack before the reader role. The agent creates the log groups. |

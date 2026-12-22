@@ -7,9 +7,14 @@ import logging
 import re
 from datetime import timedelta
 
+from botocore.exceptions import ClientError
+
 log = logging.getLogger("logserv-cw-connector")
 
 PROGRESS = 60
+
+# head_object error codes that mean the object is gone.
+MISSING_OBJECT_CODES = ("NoSuchKey", "404", "NotFound")
 
 
 def log_progress(msg, *args):
@@ -135,7 +140,10 @@ def enumerate_s3_objects(s3, bucket, prefix, start_dt, end_dt, max_files, t0,
                 continue
             queue.append(sf)
 
-    # Add retry keys that weren't already found in enumeration
+    # Add retry keys that weren't already found in enumeration.
+    # A key is dropped from the cursor only when S3 confirms it is gone
+    # (NoSuchKey or 404). Any other error (throttling, 5xx, timeout, access)
+    # keeps the key in the cursor so the next run retries it.
     missing_retry_keys = []
     if retry_keys:
         found_keys = {r[0] for r in results}
@@ -146,9 +154,17 @@ def enumerate_s3_objects(s3, bucket, prefix, start_dt, end_dt, max_files, t0,
                     resp = s3.head_object(Bucket=bucket, Key=rk)
                     results.append((rk, resp["LastModified"]))
                     total_bytes += resp.get("ContentLength", 0)
-                except Exception:
-                    log.warning("Retry key no longer exists — removed: %s", rk)
-                    missing_retry_keys.append(rk)
+                except ClientError as e:
+                    code = str(e.response.get("Error", {}).get("Code", ""))
+                    if code in MISSING_OBJECT_CODES:
+                        log.warning("Retry key no longer exists — removed: %s", rk)
+                        missing_retry_keys.append(rk)
+                    else:
+                        log.warning("Retry key check failed (%s) — kept for the next run: %s",
+                                    code or "unknown", rk)
+                except Exception as e:
+                    log.warning("Retry key check failed (%s) — kept for the next run: %s",
+                                type(e).__name__, rk)
 
     results.sort(key=lambda r: r[1])
     return results, total_bytes, missing_retry_keys

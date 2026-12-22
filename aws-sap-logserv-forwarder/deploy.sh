@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT-0
 
 # =============================================================================
-# AWS SAP LogServ Log Forwarder - Deployment Script
+# SAP LogServ Log Forwarder - Deployment Script
 # =============================================================================
 # Handles the two-step deployment required for fresh (first-time) deployments
 # to new AWS accounts. On subsequent updates, a single deploy is sufficient.

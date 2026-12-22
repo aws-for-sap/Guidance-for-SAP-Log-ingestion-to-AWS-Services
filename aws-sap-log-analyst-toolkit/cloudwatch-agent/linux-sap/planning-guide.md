@@ -5,7 +5,7 @@
 
 **Version:** 1.1 | **Applies to:** SAP ABAP systems (SAP NetWeaver 7.50 or later, SAP S/4HANA) on Linux, with SAP HANA or Oracle
 
-This guide explains which SAP, database, OS and cluster logs to send to Amazon CloudWatch Logs for the AI Log Analyst, and why. It ends with a sample Amazon CloudWatch agent configuration that you can edit and deploy by hand.
+This guide explains which SAP, database, OS and cluster logs to send to Amazon CloudWatch Logs for the SAP AI Log Analyst, and why. It ends with a sample Amazon CloudWatch agent configuration that you can edit and deploy by hand.
 
 The recommended way to deploy is the AWS Systems Manager (SSM) document `AILogAnalyst-DeployCWAgentConfig`, described in the [repository README](../../README.md). It detects the role of each host and writes the configuration for you. The core sample in section 3 is the same configuration that the SSM document writes. So the log group names, retention and timestamp settings match, and one AI Log Analyst workload config works with either method. Use this guide for the following tasks:
 
@@ -29,6 +29,7 @@ Complete the following actions before you deploy the sample:
 | 6 | If the agent already runs, merge the `collect_list` entries into your configuration. Or apply this file as a second configuration with `amazon-cloudwatch-agent-ctl -a append-config`. **Give each log group one retention value everywhere it appears.** If two entries for one group have different `retention_in_days` values, the agent stops with an error. |
 | 7 | Give the instance profile the `CloudWatchAgentServerPolicy` managed policy. It includes `logs:PutRetentionPolicy`, which the agent needs to set the retention. If you use a custom policy instead, include that action, and check that no SCP or permissions boundary denies it. |
 | 8 | Validate the file before you deploy with `python3 -m json.tool config.json`. No error means that the file is valid. If you edited it on Windows, run `dos2unix` first. |
+| 9 | To send the logs to log groups in another account, add `"credentials": {"role_arn": "<writer role ARN>"}` as the first entry of the `logs` section. Create the roles first. See [Deliver logs to another account](../../README.md#deliver-logs-to-another-account). |
 
 The sample uses the following placeholders:
 
@@ -119,7 +120,7 @@ sudo /opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl -a fetch-c
   -c file:/opt/aws/amazon-cloudwatch-agent/etc/config.json
 ```
 
-The sample collects logs only. The SSM document also adds a metrics section with CPU, memory, swap and disk metrics, which the AI Log Analyst does not need.
+The sample collects logs only. The SSM document also adds a metrics section with CPU, memory, swap and disk metrics, which the SAP AI Log Analyst does not need.
 
 ### 3.1 Core configuration
 

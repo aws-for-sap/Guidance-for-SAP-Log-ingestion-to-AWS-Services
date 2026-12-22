@@ -22,7 +22,7 @@
 # -----------------------------------------------------------------------------
 # Must be a bucket the connector can WRITE to (s3:GetObject, s3:PutObject,
 # s3:DeleteObject, s3:ListBucket). This is separate from source buckets,
-# which may be read-only (for example, owned by RISE with SAP).
+# which may be read-only (for example, the Destination bucket in the Staging account).
 #
 # The connector creates this structure automatically:
 #   s3://{bucket}/{prefix}/cursors/cursor-{source_id}.json
@@ -65,7 +65,7 @@ cloudwatch:
   # When set, the connector assumes this role to create log groups/streams
   # and write log events. The execution role must have sts:AssumeRole
   # permission for this ARN. Credentials auto-refresh on long runs.
-  # role_arn: "arn:aws:iam::CENTRAL_LOGGING_ACCT:role/logserv-cw-writer"
+  # role_arn: "arn:aws:iam::<log-group-account-id>:role/logserv-cw-writer"
   role_arn: ""
 
   # Retention policy applied to log groups.
@@ -111,7 +111,7 @@ rules_file: "logserv_cw_connector_log_group_naming_rules.yaml"
 #
 source:
   # REQUIRED — S3 bucket containing log files
-  bucket: "<your-logserv-bucket>"         # a bucket you own or that SAP shared with you
+  bucket: "<your-logserv-bucket>"         # normally the Destination bucket in the Staging account
 
   # REQUIRED — S3 key prefix. The connector discovers files recursively
   # under this prefix using BFS traversal.
@@ -123,7 +123,7 @@ source:
   # Cross-account S3 read role. Omit or leave empty for same-account.
   # When set, the connector assumes this role to list and read objects.
   # The execution role must have sts:AssumeRole permission for this ARN.
-  # role_arn: "arn:aws:iam::SOURCE_ACCT:role/logserv-s3-reader"
+  # role_arn: "arn:aws:iam::777788889999:role/logserv-s3-reader"
   role_arn: ""
 
   # Hostname used as the CloudWatch log stream name for CSV files.
@@ -149,5 +149,5 @@ source:
 #   - bucket: "<your-logserv-dr-bucket>"
 #     prefix: "logserv"
 #     region: "eu-west-1"
-#     role_arn: "arn:aws:iam::DR_ACCT:role/logserv-s3-reader"
+#     role_arn: "arn:aws:iam::<dr-account-id>:role/logserv-s3-reader"
 #     default_host: ""

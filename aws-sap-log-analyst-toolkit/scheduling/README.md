@@ -3,7 +3,7 @@
 
 # Batch runner: component reference
 
-This folder contains `ai-log-analyst-run-batch` and an example schedule. The script runs the AI Log Analyst for a list of workload configs, one after another, under one lock.
+This folder contains `ai-log-analyst-run-batch` and an example schedule. The script runs the SAP AI Log Analyst for a list of workload configs, one after another, under one lock.
 
 For installation, options, exit codes, scope and scheduling, see the [repository README](../README.md#choose-the-systems-in-a-run).
 

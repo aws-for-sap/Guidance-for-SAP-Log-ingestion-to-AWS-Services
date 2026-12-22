@@ -4,6 +4,7 @@
 """File processing — NDJSON + CSV + AWS .log parsing, record validation, routing."""
 
 import csv
+import gzip
 import io
 import json
 import logging
@@ -211,6 +212,10 @@ def _process_record(rec, key, line_no, now_ms, rules, counters, samples, events)
         return
 
     message = rec["_raw"]
+    if not isinstance(message, str):
+        counters["malformed"] += 1
+        log.warning("Invalid _raw (not a string): %s line %d", key, line_no)
+        return
     msg_bytes = len(message.encode("utf-8"))
     if msg_bytes > MAX_EVENT_BYTES:
         counters["oversized"] += 1
@@ -240,6 +245,19 @@ def _process_record(rec, key, line_no, now_ms, rules, counters, samples, events)
         })
 
 
+class _GzipBody:
+    """Wrap an S3 streaming body and decompress it on the fly (gzip)."""
+
+    def __init__(self, body):
+        self._gz = gzip.GzipFile(fileobj=body, mode="rb")
+
+    def read(self, *args):
+        return self._gz.read(*args)
+
+    def iter_lines(self):
+        return iter(self._gz)
+
+
 def process_file(s3, bucket, key, max_records_remaining, now_ms, rules, counters, samples,
                  default_host=None, last_modified_ms=None):
     events = defaultdict(list)
@@ -249,8 +267,15 @@ def process_file(s3, bucket, key, max_records_remaining, now_ms, rules, counters
     resp = s3.get_object(Bucket=bucket, Key=key)
     body = resp["Body"]
 
-    is_csv = key.endswith(".csv")
-    is_awslog = key.endswith(".log") and "/AWSLogs/" in key
+    # A key that ends in .gz holds a gzip file (forwarder with Decompress=false).
+    # Decompress while reading and use the name without .gz to pick the parser.
+    type_key = key
+    if key.endswith(".gz"):
+        body = _GzipBody(body)
+        type_key = key[:-3]
+
+    is_csv = type_key.endswith(".csv")
+    is_awslog = type_key.endswith(".log") and "/AWSLogs/" in type_key
 
     if is_awslog:
         if last_modified_ms is None:
@@ -297,6 +322,10 @@ def process_file(s3, bucket, key, max_records_remaining, now_ms, rules, counters
                 log.warning("Malformed JSON: %s line %d", key, line_no)
                 continue
 
+            if not isinstance(rec, dict):
+                counters["malformed"] += 1
+                log.warning("JSON line is not an object: %s line %d", key, line_no)
+                continue
             missing = [f for f in REQUIRED_FIELDS if f not in rec]
             if missing:
                 counters["malformed"] += 1

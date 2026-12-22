@@ -1,5 +1,5 @@
 # AI Log Analyst on AgentCore - container Python dependencies
-# Core program deps (same pins as the solution's own requirements.txt):
+# Core program deps (same pins as the requirements.txt of this program):
 boto3==1.44.3
 pyyaml==6.0.3
 requests==2.34.2

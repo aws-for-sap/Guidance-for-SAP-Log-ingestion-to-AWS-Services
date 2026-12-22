@@ -3,16 +3,16 @@
 
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  AI Log Analyst MCP Server (v1.0.0) on Amazon EC2. Read-only MCP access to an AI Log Analyst data lake
+  SAP AI Log Analyst MCP server (v1.0.0) on Amazon EC2. Read-only MCP access to an SAP AI Log Analyst data lake
   in Amazon S3. Creates a new VPC (private subnet, NAT gateway, S3 gateway endpoint, optional interface
   endpoints), an Amazon Linux 2023 instance (Session Manager access only, IMDSv2, no inbound ports), a
   read-only instance role, and a systemd service that listens on the instance's loopback interface only.
 
 # =====================================================================================
-# AI Log Analyst MCP Server on Amazon EC2
+# SAP AI Log Analyst MCP server on Amazon EC2
 #
 # Deployment steps, parameters and operations: README.md (Deploy on Amazon EC2, Parameters, Operate)
-# Data lake in another account: README.md (Read a data lake in another account)
+# Data lake in an account other than the account that runs the MCP server: README.md (Read a data lake in another account)
 #
 # What the stack does
 #   - Builds the network and the instance, and installs Python and a virtual environment.
@@ -34,10 +34,10 @@ Description: >-
 #   - S3: READ ONLY. s3:ListBucket on DataLakeBucket (limited to DataLakePrefix) and s3:GetObject under
 #     DataLakePrefix. No writes.
 #   - KMS: kms:Decrypt on DataLakeKmsKeyArn, only if set.
-#   - STS: AssumeRole on DataLakeReaderRoleArn, only if set (data lake in another account).
+#   - STS: AssumeRole on DataLakeReaderRoleArn, only if set (data lake in an account other than the account that runs the MCP server).
 #   - Session Manager (AmazonSSMManagedInstanceCore) with Parameter Store reads (ssm:GetParameter*) denied,
 #     and cfn-init / cfn-signal for this stack.
-#   - S3: GetObject on AppArtifactBucket/AppArtifactKey, only if set, and only from a bucket in this account.
+#   - S3: GetObject on AppArtifactBucket/AppArtifactKey, only if set, and only from a bucket in the account that runs the stack.
 #
 # Interface endpoints (CreateInterfaceEndpoints=true): SSM, SSM Messages, EC2 Messages and STS.
 #   S3 in this Region uses the free gateway endpoint. Everything else (PyPI, a data lake bucket in
@@ -129,7 +129,7 @@ Parameters:
   DataLakeBucket:
     Type: String
     AllowedPattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'
-    Description: Bucket that holds the AI Log Analyst data lake (the bucket of data_lake_location).
+    Description: Bucket that holds the SAP AI Log Analyst data lake (the bucket of data_lake_location).
   DataLakePrefix:
     Type: String
     Default: "ai-log-analyst/"
@@ -152,7 +152,7 @@ Parameters:
     Default: ""
     AllowedPattern: '^$|^arn:aws[a-z-]*:iam::\d{12}:role/.+$'
     Description: >-
-      Only for a data lake in another account read through a role there. The server assumes this role
+      Only for a data lake in an account other than the account that runs the MCP server, read through a role there. The server assumes this role
       (see README.md, Read a data lake in another account). Leave blank when the bucket policy grants the instance role directly.
 
   # ---------- Server ----------
@@ -336,7 +336,7 @@ Resources:
           FromPort: 443
           ToPort: 443
           SourceSecurityGroupId: !Ref InstanceSecurityGroup
-          Description: HTTPS from the AI Log Analyst MCP Server instance
+          Description: HTTPS from the SAP AI Log Analyst MCP server instance
       SecurityGroupEgress:          # replaces the default allow-all egress; endpoints don't initiate traffic
         - IpProtocol: "-1"
           CidrIp: 127.0.0.1/32
@@ -457,7 +457,7 @@ Resources:
   InstanceRole:
     Type: AWS::IAM::Role
     Properties:
-      Description: AI Log Analyst MCP Server EC2 instance role (read-only data lake access)
+      Description: SAP AI Log Analyst MCP server EC2 instance role (read-only data lake access)
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -680,7 +680,7 @@ Resources:
               group: root
               content: |
                 [Unit]
-                Description=AI Log Analyst MCP Server (loopback only; reach it with Session Manager port forwarding)
+                Description=SAP AI Log Analyst MCP server (loopback only; reach it with Session Manager port forwarding)
                 After=network-online.target
                 Wants=network-online.target
                 ConditionPathExists=/opt/ai-log-analyst-mcp/app/server.py

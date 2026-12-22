@@ -5,6 +5,8 @@
 
 > Written for an AI agent that works in a local clone of this repository. The agent changes a file, validates a change, or deploys the connector to test it. For the domain knowledge and the workflow that turns a requirement into a deployment, load [`SKILLS.md`](SKILLS.md). For a human introduction, start with [`README.md`](README.md).
 
+The CloudWatch Ingestion connector (the connector) runs in the Ingestion account. In the recommended pattern, it reads the Destination bucket in the Staging account.
+
 ## Find your way around
 
 The following table lists the files and folders of this repository:
@@ -36,12 +38,12 @@ A log group is a result of the routing rules and the record content. Do not look
 - **Config is written once.** The stack writes `logserv_config.yaml` at first boot. A stack update does not change it. The `ReapplyConfigCommand` output overwrites it.
 - **Keep LF line endings** in the wrapper script, as `.gitattributes` requires. The cron job line must not start with `sudo`.
 - **Add the MIT-0 license header to every new source file**, after any shebang. The header is the Amazon copyright line and `SPDX-License-Identifier: MIT-0`.
-- **Use placeholder values only**: account `111122223333`, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`, CIDR `10.0.0.0/16`.
+- **Use placeholder values only**: AIOps account `111122223333`, SAP managed account `222233334444`, Ingestion account `444455556666`, SAP systems account `555566667777`, Staging account `777788889999`, any other account as a `<name-account-id>` token, bucket `amzn-s3-demo-bucket`, Region `us-east-1`, domain `example.internal`, CIDR `10.0.0.0/16`.
 - **Treat file paths as a public interface.** `README.md` links to the template, the sample config and the rules file by path. Call out a rename or a move in the pull request.
 
 ## Validate a change
 
-The repository has no unit tests, no linter configuration and no CI file. The real gate is a `dry-run` on a short window, then `preview`. Both read the source bucket and call `DescribeLogGroups`. In window mode they also write one run log to the workspace bucket.
+The repository has unit tests in `tests/` that use only the Python standard library. Run them from the repository root with `python -m unittest`. They need no AWS credentials. There is no linter configuration and no CI file. The real gate is a `dry-run` on a short window, then `preview`. Both read the source bucket (the Destination bucket) and call `DescribeLogGroups`. In window mode they also write one run log to the workspace bucket.
 
 | You changed | Run | Needs credentials |
 |-------------|-----|-------------------|
